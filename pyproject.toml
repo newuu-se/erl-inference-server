@@ -1,0 +1,9 @@
+[project]
+name = "erl-inference-server"
+version = "0.1.0"
+description = """This standalone FastAPI project serves the continuous actor trained by `rl/train.py`.
+It loads the actor weights from `MODEL_CHECKPOINT_PATH` and does not start or require
+the NeTrainSim simulator"""
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = []
