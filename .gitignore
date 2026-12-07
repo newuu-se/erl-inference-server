@@ -16,3 +16,8 @@ wheels/
 .env
 
 checkpoints
+
+# Server runtime data
+data/
+sessions/
+log.txt
