@@ -30,6 +30,7 @@ Settings (`.env` or environment; relative paths are from `dockerize/`):
 | `NETRAINSIM_BIN` | `../NeTrainSim/build-linux/src/NeTrainSimConsole/NeTrainSim` |
 | `DATABASE_PATH` | `data/inference.db` |
 | `SESSIONS_DIR` | `sessions` (uploaded files and simulator output, one folder per session) |
+| `CORS_ORIGINS` | `*` (comma-separated origins allowed to call the API from a browser) |
 
 The simulator build carries an absolute library path from the machine it was built on;
 the server sets `LD_LIBRARY_PATH` to the binary's folder, where `libNeTrainSimCore.so` is.
@@ -41,39 +42,64 @@ the server sets `LD_LIBRARY_PATH` to the binary's folder, where `libNeTrainSimCo
 | Field | |
 |---|---|
 | `nodes_file`, `links_file`, `trains_file` | NeTrainSim input files (passed to the simulator as `-n`, `-l`, `-t`) |
+| `geo_file` | the track's real longitude/latitude (see below) |
 | `trip` | `forward` (default) or `return`: picks the checkpoint and its deadline |
 | `deadline_s` | optional; default `deadline_s` from the checkpoint's `run_config.json` (forward 7680, return 7560) |
 
 Builds the normalizer from the files, measures the pace schedule (one full-speed
 simulator trip, as in training, about 3 s) and starts both simulators with `-I`.
 Replaces any running session. `GET /session` shows it, `DELETE /session` stops it.
+The response includes `route`, the same geometry as `POST /route`.
+
+#### The lon/lat file (`geo_file`)
+
+- CSV/TSV with a header naming `lon` (or `lng`, `longitude`) and `lat` (`latitude`), and
+  optionally `node_id`; headerless rows are read as `lon,lat` or `node_id,lon,lat`.
+  A GeoJSON `LineString` (bare, Feature or FeatureCollection) also works.
+- Rows with a node id that lies on the train's path pin that node to its route distance;
+  points between are interpolated. Without ids the whole line is scaled to the route
+  length (and reversed if it runs against the path).
+- Segment lengths may differ from the links file, but the line's total length, measured
+  on the WGS84 ellipsoid, must be within **50 m** of the route length, otherwise 400.
+- `tools/nodes_to_lonlat.py` converts a UTM nodes file into this table;
+  `samples/nodes_lonlat.csv` is the one for the training route (+30 m against the links file).
+
+### `POST /route` (multipart form)
+
+The same four files; checks them and returns the geometry without starting anything,
+so a client can draw the route as soon as the files are chosen:
+`route_length_m`, `geo_length_m`, `length_difference_m`, `mapping`, `line`
+(`[{distance_m, lon, lat}]`), `stations` (`[{node_id, distance_m, lonlat}]`) and
+`profile` (`[{start_m, end_m, speed_limit_mps, grade_perc}]`). `GET /session/route`
+returns it for the running session.
 
 ```bash
 curl -F nodes_file=@../data/nodesFile_24_stations.dat \
      -F links_file=@../train-routes/tash-khodji/netrainsim_v2/linksFile_v2_fixed_speed.dat \
      -F trains_file=@../train-routes/tash-khodji/netrainsim_v2/trainsFile_rl.dat \
-     -F trip=forward  http://localhost:8000/session
+     -F geo_file=@samples/nodes_lonlat.csv      -F trip=forward  http://localhost:8000/session
 ```
 
 ### `POST /predict` (JSON)
 
 ```json
-{"speed_mps": 12.4, "prev_speed_mps": 12.1, "x": 520965.9, "y": 4568346.6, "time_s": 420}
+{"speed_mps": 12.4, "prev_speed_mps": 12.1, "longitude": 69.2299, "latitude": 41.2603, "time_s": 420}
 ```
 
 | Field | |
 |---|---|
 | `speed_mps`, `prev_speed_mps` | current and previous real speed |
 | `dt_s` | seconds between the two speeds (default 1); acceleration = difference / `dt_s` |
-| `x`, `y` | current position in the nodes file's coordinates (the route files use UTM metres) |
+| `longitude`, `latitude` | current GPS position (WGS84 degrees) |
 | `time_s` | seconds since departure; default: wall-clock time since `POST /session` |
 | `session_id` | optional check that the call goes to the session you expect |
 | `stochastic` | sample the policy instead of taking its mean (default false) |
 
 What happens:
 
-1. `(x, y)` is projected onto the train's path (searching near the last position first),
-   giving the distance along the route.
+1. The GPS fix is projected onto the lon/lat line (searching near the last position
+   first) and mapped to the distance along the route; `gps_offset_m` is how far the fix
+   is from the line.
 2. The 19 features are built and normalized exactly like `NeTrainSimEnv._state_to_obs`
    (table below). Step energy and notch come from the **rl** simulator, because the real
    train reports neither.
@@ -86,7 +112,9 @@ What happens:
      (0.001 at standstill, because the simulator rejects 0). The response's
      `driver.ratio` is the unclipped ratio (can exceed 1).
 5. Both simulators are stepped together, one second at a time, until their clock reaches
-   `time_s`. The response returns both states, the features and the commands.
+   `time_s`. The response returns both states, the features and the commands, plus
+   `lonlat` for the snapped real position and `rl.lonlat`, `driver.lonlat` for where each
+   simulated train is.
 
 `GET /predictions?limit=100` returns the logged calls of the active session, newest first.
 
@@ -129,7 +157,7 @@ R=../train-routes/tash-khodji/netrainsim_v2
     --links $R/linksFile_v2_fixed_speed.dat --trains $R/trainsFile_rl.dat
 # end to end against a running server: replays a simulated trip as the "real" train
 .linux-venv/bin/python tests/replay.py --nodes ../data/nodesFile_24_stations.dat \
-    --links $R/linksFile_v2_fixed_speed.dat --trains $R/trainsFile_rl.dat
+    --links $R/linksFile_v2_fixed_speed.dat --trains $R/trainsFile_rl.dat --geo samples/nodes_lonlat.csv
 ```
 
 ## Test scenarios (for reviewers)
@@ -156,3 +184,11 @@ Route files default to the china-trains layout (`../data`, `../train-routes/...`
 Override with `NODES`, `LINKS`, `TRAINS`, `TRAINS_RETURN`, `URL` or `PYTHON`, e.g.
 `URL=http://127.0.0.1:9000 bash scenarios/07_errors.sh`. Scenario 6 also needs the
 `erl/` checkout next to `dockerize/`.
+
+## Browser client
+
+`train-das/web` (branch `feat/live-api-client`) has a **Live** page for this API: pick the four
+files (checked in the browser, then drawn as soon as `POST /route` accepts them), start a
+session, and feed positions from the device GPS or from a built-in test drive along the
+route. Every `/predict` response drives the map (real train, rl sim, driver sim), the
+speed and energy charts and the response log.
