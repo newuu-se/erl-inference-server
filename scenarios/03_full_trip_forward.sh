@@ -7,4 +7,4 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 require_server
 "$PYTHON" "$SERVER_DIR/tests/replay.py" --url "$URL" \
-    --nodes "$NODES" --links "$LINKS" --trains "$TRAINS" --trip forward --every "${EVERY:-5}"
+    --nodes "$NODES" --links "$LINKS" --geo "$GEO" --trains "$TRAINS" --trip forward --every "${EVERY:-5}"

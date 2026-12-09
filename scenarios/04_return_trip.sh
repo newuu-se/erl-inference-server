@@ -5,5 +5,5 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 require_server
 "$PYTHON" "$SERVER_DIR/tests/replay.py" --url "$URL" \
-    --nodes "$NODES" --links "$LINKS" --trains "$TRAINS_RETURN" --trip return \
+    --nodes "$NODES" --links "$LINKS" --geo "$GEO" --trains "$TRAINS_RETURN" --trip return \
     --every 1 --max-calls "${MAX_CALLS:-300}"

@@ -13,10 +13,12 @@ NODES="${NODES:-$ROOT_DIR/data/nodesFile_24_stations.dat}"
 LINKS="${LINKS:-$ROUTE_DIR/linksFile_v2_fixed_speed.dat}"
 TRAINS="${TRAINS:-$ROUTE_DIR/trainsFile_rl.dat}"
 TRAINS_RETURN="${TRAINS_RETURN:-$ROUTE_DIR/trainsFile_rl _return.dat}"
+# real lon/lat of the track (made with tools/nodes_to_lonlat.py)
+GEO="${GEO:-$SERVER_DIR/samples/nodes_lonlat.csv}"
 PYTHON="${PYTHON:-$SERVER_DIR/.linux-venv/bin/python}"
 
-for f in "$NODES" "$LINKS" "$TRAINS"; do
-    [ -f "$f" ] || { echo "Route file not found: $f (set NODES / LINKS / TRAINS)" >&2; exit 1; }
+for f in "$NODES" "$LINKS" "$TRAINS" "$GEO"; do
+    [ -f "$f" ] || { echo "Route file not found: $f (set NODES / LINKS / TRAINS / GEO)" >&2; exit 1; }
 done
 
 require_server() {
@@ -30,7 +32,7 @@ require_server() {
 # start_session <trains file> [trip]: POST /session, prints the response
 start_session() {
     curl -sf -F "nodes_file=@$NODES" -F "links_file=@$LINKS" \
-         -F "trains_file=@$1;filename=$(basename "$1")" \
+         -F "trains_file=@$1;filename=$(basename "$1")"  -F "geo_file=@$GEO" \
          -F "trip=${2:-forward}" "$URL/session"
 }
 

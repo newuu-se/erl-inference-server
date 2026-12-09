@@ -22,6 +22,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 
+from geo import GeoTrack, parse_geo_table  # noqa: E402
 from route import Route, parse_links, parse_nodes, parse_train  # noqa: E402
 from simulator import Simulator  # noqa: E402
 
@@ -30,26 +31,30 @@ parser.add_argument("--url", default="http://127.0.0.1:8000")
 parser.add_argument("--nodes", required=True)
 parser.add_argument("--links", required=True)
 parser.add_argument("--trains", required=True)
+parser.add_argument("--geo", required=True, help="lon/lat table of the track")
 parser.add_argument("--trip", default="forward")
 parser.add_argument("--driver-target", type=float, default=0.85)
 parser.add_argument("--every", type=int, default=5, help="seconds of trip time per /predict")
 parser.add_argument("--max-calls", type=int, default=0, help="stop after this many calls (0 = whole trip)")
 args = parser.parse_args()
 
-files = {k: Path(getattr(args, k)) for k in ("nodes", "links", "trains")}
+files = {k: Path(getattr(args, k)) for k in ("nodes", "links", "trains", "geo")}
 route = Route(parse_nodes(files["nodes"].read_text()), parse_links(files["links"].read_text()),
               parse_train(files["trains"].read_text()))
-xy = np.array([[route.nodes[n].x, route.nodes[n].y] for n in route.path_nodes])
+geo = GeoTrack(*parse_geo_table(files["geo"].read_text()), route)
 
 
-def to_xy(distance_m: float) -> tuple[float, float]:
-    return float(np.interp(distance_m, route.cum, xy[:, 0])), float(np.interp(distance_m, route.cum, xy[:, 1]))
+def to_lonlat(distance_m: float) -> tuple[float, float]:
+    lon, lat = geo.lonlat_at(distance_m)
+    return lon, lat
 
 
 client = httpx.Client(base_url=args.url, timeout=120)
 t0 = time.time()
-with files["nodes"].open("rb") as n, files["links"].open("rb") as l, files["trains"].open("rb") as t:
-    r = client.post("/session", files={"nodes_file": n, "links_file": l, "trains_file": t},
+with (files["nodes"].open("rb") as n, files["links"].open("rb") as l,
+      files["trains"].open("rb") as t, files["geo"].open("rb") as g):
+    r = client.post("/session", files={"nodes_file": n, "links_file": l, "trains_file": t,
+                                       "geo_file": g},
                     data={"trip": args.trip})
 r.raise_for_status()
 session = r.json()
@@ -70,10 +75,10 @@ while not state["terminated"]:
         state = real.step({"target_frac": args.driver_target})
         if state["terminated"]:
             break
-    x, y = to_xy(state["position_m"])
+    lon, lat = to_lonlat(state["position_m"])
     c0 = time.time()
     r = client.post("/predict", json={
-        "speed_mps": state["speed_mps"], "prev_speed_mps": prev_speed, "x": x, "y": y,
+        "speed_mps": state["speed_mps"], "prev_speed_mps": prev_speed, "longitude": lon, "latitude": lat,
         "time_s": state["timestep"], "session_id": session["session_id"],
     })
     latencies.append(time.time() - c0)
@@ -100,7 +105,7 @@ real.close()
 
 print(f"\n{calls} calls in {time.time() - t0:.1f} s, latency median "
       f"{1000 * np.median(latencies):.1f} ms, max {1000 * max(latencies):.1f} ms")
-print(f"largest (x, y) -> distance error: {worst_offset:.3f} m")
+print(f"largest GPS -> distance error: {worst_offset:.3f} m")
 print(f"policy output a: min {min(outputs):.3f} mean {np.mean(outputs):.3f} max {max(outputs):.3f}")
 for name in ("rl", "driver"):
     s = p[name]["state"]

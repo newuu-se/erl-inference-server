@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     route_length_m REAL NOT NULL,
     nodes_file    TEXT NOT NULL,
     links_file    TEXT NOT NULL,
-    trains_file   TEXT NOT NULL
+    trains_file   TEXT NOT NULL,
+    geo_file      TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS predictions (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -27,8 +28,9 @@ CREATE TABLE IF NOT EXISTS predictions (
     time_s           REAL NOT NULL,
     speed_mps        REAL NOT NULL,
     prev_speed_mps   REAL NOT NULL,
-    x                REAL NOT NULL,
-    y                REAL NOT NULL,
+    longitude        REAL NOT NULL,
+    latitude         REAL NOT NULL,
+    gps_offset_m     REAL NOT NULL,
     distance_m       REAL NOT NULL,
     speed_limit_mps  REAL NOT NULL,
     observation      TEXT NOT NULL,

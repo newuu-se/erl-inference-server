@@ -4,4 +4,4 @@
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 require_server
-"$PYTHON" "$SCENARIO_DIR/overspeed.py" --url "$URL" --nodes "$NODES" --links "$LINKS" --trains "$TRAINS"
+"$PYTHON" "$SCENARIO_DIR/overspeed.py" --url "$URL" --nodes "$NODES" --links "$LINKS" --trains "$TRAINS" --geo "$GEO"

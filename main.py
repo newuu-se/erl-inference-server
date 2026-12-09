@@ -1,13 +1,15 @@
 """FastAPI inference server for the ERL continuous-target policy.
 
 Flow:
-  POST /session   upload the nodes, links and trains files. The server builds the
+  POST /route     check the nodes, links, trains and lon/lat files and return the
+                  route to draw, without starting anything.
+  POST /session   upload the same four files. The server builds the
                   route normalizer, measures the pace schedule (one full-speed
                   simulator trip, as in training) and starts two NeTrainSim
                   processes in interactive mode (-n, -l, -t, -I):
                     "rl"     driven by the policy's target,
                     "driver" driven by the real driver's speed / speed limit.
-  POST /predict   real-train speed, previous speed and (x, y) position. The server
+  POST /predict   real-train speed, previous speed and GPS longitude/latitude. The server
                   builds the 19 normalized features, runs the policy, advances both
                   simulators to the current trip time and returns both states.
                   Every call is logged to SQLite.
@@ -31,12 +33,14 @@ import numpy as np
 import torch
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from tianshou.utils.net.common import Net
 from tianshou.utils.net.continuous import ContinuousActorProbabilistic
 from torch.distributions import Independent, Normal
 
 from db import Database
+from geo import GeoTableError, GeoTrack, parse_geo_table
 from route import OBSERVATION_NAMES, Normalizer, Route, pace_schedule, parse_links, parse_nodes, parse_train
 from simulator import Simulator, SimulatorError, floor_command, full_speed_positions, step_together
 
@@ -115,6 +119,7 @@ class Session:
     checkpoint: Path
     directory: Path
     normalizer: Normalizer
+    geo: GeoTrack
     actor: ContinuousActorProbabilistic
     rl_sim: Simulator
     driver_sim: Simulator
@@ -142,6 +147,12 @@ class Session:
             "route_length_m": r.length_m,
             "path_nodes": len(r.path_nodes),
             "train_length_m": r.train.length_m,
+            "geo": {
+                "mapping": self.geo.mapping,
+                "matched_nodes": self.geo.matched_nodes,
+                "geo_length_m": self.geo.geo_length_m,
+                "length_difference_m": self.geo.geo_length_m - r.length_m,
+            },
             "normalization": {
                 "speed_scale_mps": self.normalizer.speed_scale,
                 "max_route_speed_limit_mps": r.max_speed_limit_mps,
@@ -159,12 +170,22 @@ def _read_upload(upload: UploadFile) -> str:
         raise HTTPException(400, f"{upload.filename}: not a text file") from None
 
 
-def create_session(nodes_text: str, links_text: str, trains_text: str,
-                   trip: str, deadline_s: int | None, actors: dict) -> Session:
+def build_route(nodes_text: str, links_text: str, trains_text: str,
+                geo_text: str) -> tuple[Route, GeoTrack]:
     try:
         route = Route(parse_nodes(nodes_text), parse_links(links_text), parse_train(trains_text))
-    except (ValueError, IndexError) as exc:
+    except (ValueError, IndexError, KeyError) as exc:
         raise HTTPException(400, f"Could not read the route files: {exc}") from None
+    try:
+        geo = GeoTrack(*parse_geo_table(geo_text), route)
+    except GeoTableError as exc:
+        raise HTTPException(400, f"lon/lat table: {exc}") from None
+    return route, geo
+
+
+def create_session(nodes_text: str, links_text: str, trains_text: str, geo_text: str,
+                   trip: str, deadline_s: int | None, actors: dict) -> Session:
+    route, geo = build_route(nodes_text, links_text, trains_text, geo_text)
 
     checkpoint = CHECKPOINTS[trip]
     if checkpoint not in actors:
@@ -177,10 +198,10 @@ def create_session(nodes_text: str, links_text: str, trains_text: str,
     sid = uuid.uuid4().hex[:12]
     directory = SESSIONS_DIR / sid
     directory.mkdir(parents=True)
-    files = {"nodes": nodes_text, "links": links_text, "trains": trains_text}
+    files = {"nodes": nodes_text, "links": links_text, "trains": trains_text, "geo": geo_text}
     paths = {}
     for name, text in files.items():
-        paths[name] = directory / f"{name}.dat"
+        paths[name] = directory / (f"{name}.dat" if name != "geo" else "geo.txt")
         paths[name].write_text(text)
     args = (str(SIMULATOR_BIN), paths["nodes"], paths["links"], paths["trains"], directory)
 
@@ -197,7 +218,7 @@ def create_session(nodes_text: str, links_text: str, trains_text: str,
 
     return Session(
         id=sid, trip=trip, checkpoint=checkpoint, directory=directory,
-        normalizer=normalizer, actor=actors[checkpoint],
+        normalizer=normalizer, geo=geo, actor=actors[checkpoint],
         rl_sim=rl_sim, driver_sim=driver_sim, sim_time_s=1,
     )
 
@@ -222,6 +243,21 @@ app = FastAPI(
     description="Train-control policy inference with two NeTrainSim shadow simulations.",
     lifespan=lifespan,
 )
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+ROUTE_FILES_DOC = {
+    "nodes_file": "NeTrainSim nodes file (-n)",
+    "links_file": "NeTrainSim links file (-l)",
+    "trains_file": "NeTrainSim trains file (-t)",
+    "geo_file": "Real longitude/latitude of the track: CSV with lon,lat columns (and "
+                "optionally node_id), rows in order along the line, or a GeoJSON LineString. "
+                "Its length must match the route within 50 m.",
+}
 
 
 def _session(request: Request, session_id: str | None = None) -> Session:
@@ -245,12 +281,13 @@ def start_session(
     nodes_file: UploadFile = File(..., description="NeTrainSim nodes file (-n)"),
     links_file: UploadFile = File(..., description="NeTrainSim links file (-l)"),
     trains_file: UploadFile = File(..., description="NeTrainSim trains file (-t)"),
+    geo_file: UploadFile = File(..., description=ROUTE_FILES_DOC["geo_file"]),
     trip: Literal["forward", "return"] = Form("forward", description="Which policy checkpoint to use"),
     deadline_s: int | None = Form(None, description="Trip deadline in s; default from the checkpoint's run_config.json"),
 ) -> dict:
     """Set up the normalizer from the route files and start both simulators.
     Replaces any running session."""
-    texts = [_read_upload(f) for f in (nodes_file, links_file, trains_file)]
+    texts = [_read_upload(f) for f in (nodes_file, links_file, trains_file, geo_file)]
     with request.app.state.session_lock:
         old = request.app.state.session
         request.app.state.session = None
@@ -262,10 +299,30 @@ def start_session(
             id=s.id, trip=s.trip, checkpoint=str(s.checkpoint),
             deadline_s=s.normalizer.deadline_s, route_length_m=s.normalizer.route.length_m,
             nodes_file=nodes_file.filename or "", links_file=links_file.filename or "",
-            trains_file=trains_file.filename or "",
+            trains_file=trains_file.filename or "", geo_file=geo_file.filename or "",
         )
         request.app.state.session = s
-    return {**s.info(), "rl_sim_state": s.rl_sim.state, "driver_sim_state": s.driver_sim.state}
+    return {**s.info(), "route": s.geo.geometry(s.normalizer.route),
+            "rl_sim_state": s.rl_sim.state, "driver_sim_state": s.driver_sim.state}
+
+
+@app.post("/route")
+def preview_route(
+    nodes_file: UploadFile = File(..., description=ROUTE_FILES_DOC["nodes_file"]),
+    links_file: UploadFile = File(..., description=ROUTE_FILES_DOC["links_file"]),
+    trains_file: UploadFile = File(..., description=ROUTE_FILES_DOC["trains_file"]),
+    geo_file: UploadFile = File(..., description=ROUTE_FILES_DOC["geo_file"]),
+) -> dict:
+    """Check the four files and return the route to draw (line, stations, limits,
+    grades), without starting a session."""
+    route, geo = build_route(*[_read_upload(f) for f in (nodes_file, links_file, trains_file, geo_file)])
+    return geo.geometry(route)
+
+
+@app.get("/session/route")
+def session_route(request: Request) -> dict:
+    s = _session(request)
+    return s.geo.geometry(s.normalizer.route)
 
 
 @app.get("/session")
@@ -286,8 +343,8 @@ def stop_session(request: Request) -> dict:
 class PredictRequest(BaseModel):
     speed_mps: float = Field(ge=0, description="Current real-train speed (m/s)")
     prev_speed_mps: float = Field(ge=0, description="Previous real-train speed (m/s)")
-    x: float = Field(description="Current position, same coordinate system as the nodes file")
-    y: float = Field(description="Current position, same coordinate system as the nodes file")
+    longitude: float = Field(ge=-180, le=180, description="GPS longitude (degrees, WGS84)")
+    latitude: float = Field(ge=-90, le=90, description="GPS latitude (degrees, WGS84)")
     dt_s: float = Field(1.0, gt=0, description="Seconds between the previous and current speed")
     time_s: float | None = Field(
         None, ge=0,
@@ -301,6 +358,7 @@ class PredictRequest(BaseModel):
 class SimOutput(BaseModel):
     command: dict
     state: dict | None
+    lonlat: list[float] | None = Field(None, description="Where the simulated train is, [lon, lat]")
 
 
 class RLOutput(SimOutput):
@@ -320,7 +378,8 @@ class PredictResponse(BaseModel):
     sim_time_s: int
     sim_steps: int
     distance_m: float
-    lateral_offset_m: float
+    gps_offset_m: float = Field(description="Distance of the GPS fix from the track")
+    lonlat: list[float] = Field(description="The GPS fix snapped onto the track, [lon, lat]")
     speed_limit_mps: float
     acceleration_mps2: float
     observation: dict[str, float]
@@ -337,7 +396,8 @@ def predict(payload: PredictRequest, request: Request) -> PredictResponse:
         n = s.normalizer
         elapsed = (payload.time_s if payload.time_s is not None
                    else time.monotonic() - s.started_monotonic)
-        distance, offset = n.route.project(payload.x, payload.y, near_m=s.last_distance_m)
+        distance, offset = s.geo.locate(payload.longitude, payload.latitude,
+                                        near_route_m=s.last_distance_m)
         acceleration = (payload.speed_mps - payload.prev_speed_mps) / payload.dt_s
 
         # energy and notch come from the RL simulator: the real train reports neither
@@ -384,7 +444,8 @@ def predict(payload: PredictRequest, request: Request) -> PredictResponse:
         pid = request.app.state.db.add_prediction(
             session_id=s.id, time_s=elapsed,
             speed_mps=payload.speed_mps, prev_speed_mps=payload.prev_speed_mps,
-            x=payload.x, y=payload.y, distance_m=distance, speed_limit_mps=limit,
+            longitude=payload.longitude, latitude=payload.latitude,
+            gps_offset_m=offset, distance_m=distance, speed_limit_mps=limit,
             observation=obs.tolist(), raw_action=raw, rl_output=a, rl_command=rl_command,
             driver_ratio=ratio, driver_command=driver_command, sim_steps=steps,
             rl_sim_state=s.rl_sim.state, driver_sim_state=s.driver_sim.state,
@@ -392,13 +453,20 @@ def predict(payload: PredictRequest, request: Request) -> PredictResponse:
         return PredictResponse(
             session_id=s.id, prediction_id=pid, time_s=elapsed,
             sim_time_s=s.sim_time_s, sim_steps=steps,
-            distance_m=distance, lateral_offset_m=offset, speed_limit_mps=limit,
+            distance_m=distance, gps_offset_m=offset, lonlat=s.geo.lonlat_at(distance),
+            speed_limit_mps=limit,
             acceleration_mps2=acceleration,
             observation=dict(zip(OBSERVATION_NAMES, obs.tolist())),
             rl=RLOutput(output=a, raw_action=raw, effective_target=target,
-                        command=rl_command, state=s.rl_sim.state),
-            driver=DriverOutput(ratio=ratio, command=driver_command, state=s.driver_sim.state),
+                        command=rl_command, state=s.rl_sim.state,
+                        lonlat=_sim_lonlat(s, s.rl_sim)),
+            driver=DriverOutput(ratio=ratio, command=driver_command, state=s.driver_sim.state,
+                                lonlat=_sim_lonlat(s, s.driver_sim)),
         )
+
+
+def _sim_lonlat(s: Session, sim: Simulator) -> list[float] | None:
+    return s.geo.lonlat_at(float(sim.state["position_m"])) if sim.state else None
 
 
 @app.get("/predictions")
