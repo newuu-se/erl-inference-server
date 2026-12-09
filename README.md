@@ -192,3 +192,34 @@ files (checked in the browser, then drawn as soon as `POST /route` accepts them)
 session, and feed positions from the device GPS or from a built-in test drive along the
 route. Every `/predict` response drives the map (real train, rl sim, driver sim), the
 speed and energy charts and the response log.
+
+### Run the server and the web app together (WSL)
+
+1. Make sure `train-das` sits next to `dockerize` and is on the `feat/live-api-client` branch:
+   ```bash
+   cd /mnt/d/projects/nuu/china-trains/train-das && git checkout feat/live-api-client
+   ```
+2. Start both with one command:
+   ```bash
+   cd /mnt/d/projects/nuu/china-trains/dockerize
+   bash run_live.sh
+   ```
+   The first run downloads the web app's libraries (about a minute). The server then takes
+   about a minute to load the model. Wait for `Ready.`
+   If Node.js is missing, the script prints the one-line command that installs it.
+3. Open **http://localhost:5174** in your Windows browser. The page opens on the Live tab.
+4. Check that the badge in the top right says *server online*. If not, the "Server URL"
+   box should read `http://localhost:8000`.
+5. Choose the four files. For the training route:
+   - Nodes: `data/nodesFile_24_stations.dat`
+   - Links: `train-routes/tash-khodji/netrainsim_v2/linksFile_v2_fixed_speed.dat`
+   - Trains: `train-routes/tash-khodji/netrainsim_v2/trainsFile_rl.dat`
+   - Lon/lat table: `dockerize/samples/nodes_lonlat.csv`
+
+   Each gets a green tick, then the route appears on the map.
+6. Press **Start session** (a few seconds), then **Test drive** to replay a train along the
+   route (10x time by default), or **Device GPS** on a phone or laptop with GPS.
+7. Press **Ctrl+C** in the WSL terminal to stop both. Logs are in `dockerize/logs/`.
+
+Device GPS only works on `localhost` or over https, so for a phone on the train you need
+to serve the page over https; the test drive needs neither.
