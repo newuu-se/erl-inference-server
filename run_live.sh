@@ -46,7 +46,8 @@ echo "Starting the inference server on port $API_PORT (log: logs/server.log)"
 pids+=($!)
 
 echo "Starting the web app on port 5174 (log: logs/web.log)"
-(cd "$WEB_DIR" && exec node node_modules/vite/bin/vite.js --host 0.0.0.0) >"$LOGS/web.log" 2>&1 &
+# CHOKIDAR_USEPOLLING: WSL does not see file changes made from Windows on /mnt/d without polling
+(cd "$WEB_DIR" && CHOKIDAR_USEPOLLING=1 exec node node_modules/vite/bin/vite.js --host 0.0.0.0) >"$LOGS/web.log" 2>&1 &
 pids+=($!)
 
 echo "Waiting for both to be ready (the server takes about a minute to load the model)..."

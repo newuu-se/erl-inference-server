@@ -116,6 +116,22 @@ What happens:
    `lonlat` for the snapped real position and `rl.lonlat`, `driver.lonlat` for where each
    simulated train is.
 
+Each simulator output also has `steps`: every second simulated by this call
+(`t`, `position_m`, `speed_mps`, `energy_kwh` consumed so far, `lon`, `lat`, `command` as
+the target fraction or `null` for coast). A client that concatenates them has the full
+path of both simulated trains, however far apart its calls are.
+
+### `POST /session/finish`
+
+The RL simulator follows trip time, and the policy is paced for the deadline, so when
+the real train arrives early the RL train is still on the way. This call (made by the
+browser client when its test drive arrives, or by its "finish RL trip" button) lets the
+policy drive its own simulator to the end of the route: one decision per simulated
+second on the RL simulator's own state, with the same floor rule, as in training. It
+stops on arrival or at 2 × deadline and returns `arrived`, `sim_time_s` and `rl.steps`.
+The driver simulator is not advanced. It is logged as a `predictions` row with
+`source = 'rl_finish'`.
+
 `GET /predictions?limit=100` returns the logged calls of the active session, newest first.
 
 ### Features
@@ -146,7 +162,9 @@ saw in training (`REPORT_LAG_S` in `route.py`).
 
 `data/inference.db` (SQLite): `sessions` (one row per `POST /session`) and `predictions`
 (inputs, distance, the 19 features, raw and final policy output, both commands, both
-simulator states as JSON).
+simulator states, and every simulated second of the call in `rl_sim_steps` and
+`driver_sim_steps`, all as JSON; `source` is `gps` or `rl_finish`). Older databases get
+the new columns added on start.
 
 ## Tests (WSL)
 

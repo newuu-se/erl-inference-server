@@ -41,7 +41,10 @@ CREATE TABLE IF NOT EXISTS predictions (
     driver_command   TEXT NOT NULL,
     sim_steps        INTEGER NOT NULL,
     rl_sim_state     TEXT,
-    driver_sim_state TEXT
+    driver_sim_state TEXT,
+    source           TEXT NOT NULL DEFAULT 'gps',
+    rl_sim_steps     TEXT,
+    driver_sim_steps TEXT
 );
 CREATE INDEX IF NOT EXISTS predictions_session ON predictions(session_id, id);
 """
@@ -59,13 +62,20 @@ class Database:
         self._lock = threading.Lock()
         with self._lock:
             self._conn.executescript(SCHEMA)
+            # databases made by earlier versions: add the newer columns
+            have = {r[1] for r in self._conn.execute("PRAGMA table_info(predictions)")}
+            for col, decl in (("source", "TEXT NOT NULL DEFAULT 'gps'"),
+                              ("rl_sim_steps", "TEXT"), ("driver_sim_steps", "TEXT")):
+                if col not in have:
+                    self._conn.execute(f"ALTER TABLE predictions ADD COLUMN {col} {decl}")
+            self._conn.commit()
 
     def add_session(self, **row) -> None:
         self._insert("sessions", {"created_at": now(), **row})
 
     def add_prediction(self, **row) -> int:
         for key in ("observation", "rl_command", "driver_command",
-                    "rl_sim_state", "driver_sim_state"):
+                    "rl_sim_state", "driver_sim_state", "rl_sim_steps", "driver_sim_steps"):
             if row.get(key) is not None:
                 row[key] = json.dumps(row[key])
         return self._insert("predictions", {"created_at": now(), **row})
@@ -80,8 +90,8 @@ class Database:
         for r in rows:
             d = dict(r)
             for key in ("observation", "rl_command", "driver_command",
-                        "rl_sim_state", "driver_sim_state"):
-                if d[key] is not None:
+                        "rl_sim_state", "driver_sim_state", "rl_sim_steps", "driver_sim_steps"):
+                if d.get(key) is not None:
                     d[key] = json.loads(d[key])
             out.append(d)
         return out

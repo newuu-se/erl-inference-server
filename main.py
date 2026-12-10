@@ -41,7 +41,7 @@ from torch.distributions import Independent, Normal
 
 from db import Database
 from geo import GeoTableError, GeoTrack, parse_geo_table
-from route import OBSERVATION_NAMES, Normalizer, Route, pace_schedule, parse_links, parse_nodes, parse_train
+from route import OBSERVATION_NAMES, TIME_MAX, Normalizer, Route, pace_schedule, parse_links, parse_nodes, parse_train
 from simulator import Simulator, SimulatorError, floor_command, full_speed_positions, step_together
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -355,10 +355,24 @@ class PredictRequest(BaseModel):
     stochastic: bool = Field(False, description="Sample the policy instead of taking its mean")
 
 
+class SimStep(BaseModel):
+    """One simulated second."""
+    t: int = Field(description="Simulator time (s)")
+    position_m: float
+    speed_mps: float
+    energy_kwh: float = Field(description="Energy consumed so far (kWh)")
+    lon: float
+    lat: float
+    command: float | None = Field(description="target fraction of the limit, null = coast")
+
+
 class SimOutput(BaseModel):
     command: dict
     state: dict | None
     lonlat: list[float] | None = Field(None, description="Where the simulated train is, [lon, lat]")
+    steps: list[SimStep] = Field(
+        default_factory=list,
+        description="Every second simulated by this call, oldest first (the last one is `state`)")
 
 
 class RLOutput(SimOutput):
@@ -427,12 +441,19 @@ def predict(payload: PredictRequest, request: Request) -> PredictResponse:
         driver_command = {"target_frac": round(min(max(ratio, MIN_DRIVER_FRAC), 1.0), 6)}
 
         steps = min(max(0, int(math.floor(elapsed)) - s.sim_time_s), MAX_ADVANCE_S)
+        rl_steps: list[dict] = []
+        driver_steps: list[dict] = []
         try:
             for _ in range(steps):
                 if s.rl_sim.finished and s.driver_sim.finished:
                     break
+                was = (s.rl_sim.finished, s.driver_sim.finished)
                 step_together([s.rl_sim, s.driver_sim], [rl_step, driver_command])
                 s.sim_time_s += 1
+                if not was[0]:
+                    rl_steps.append(_step_record(s, s.rl_sim))
+                if not was[1]:
+                    driver_steps.append(_step_record(s, s.driver_sim))
         except SimulatorError as exc:
             raise HTTPException(500, str(exc)) from None
 
@@ -449,6 +470,7 @@ def predict(payload: PredictRequest, request: Request) -> PredictResponse:
             observation=obs.tolist(), raw_action=raw, rl_output=a, rl_command=rl_command,
             driver_ratio=ratio, driver_command=driver_command, sim_steps=steps,
             rl_sim_state=s.rl_sim.state, driver_sim_state=s.driver_sim.state,
+            rl_sim_steps=rl_steps, driver_sim_steps=driver_steps,
         )
         return PredictResponse(
             session_id=s.id, prediction_id=pid, time_s=elapsed,
@@ -459,9 +481,88 @@ def predict(payload: PredictRequest, request: Request) -> PredictResponse:
             observation=dict(zip(OBSERVATION_NAMES, obs.tolist())),
             rl=RLOutput(output=a, raw_action=raw, effective_target=target,
                         command=rl_command, state=s.rl_sim.state,
-                        lonlat=_sim_lonlat(s, s.rl_sim)),
+                        lonlat=_sim_lonlat(s, s.rl_sim), steps=rl_steps),
             driver=DriverOutput(ratio=ratio, command=driver_command, state=s.driver_sim.state,
-                                lonlat=_sim_lonlat(s, s.driver_sim)),
+                                lonlat=_sim_lonlat(s, s.driver_sim), steps=driver_steps),
+        )
+
+
+def _step_record(s: Session, sim: Simulator) -> dict:
+    st = sim.state or {}
+    pos = float(st.get("position_m", 0.0))
+    lon, lat = s.geo.lonlat_at(pos)
+    cmd = sim.last_command or {}
+    return {
+        "t": s.sim_time_s, "position_m": pos, "speed_mps": float(st.get("speed_mps", 0.0)),
+        "energy_kwh": float(st.get("energy_consumed_kwh_cum", sim.consumed_cum_kwh)),
+        "lon": lon, "lat": lat,
+        "command": None if "coast" in cmd else cmd.get("target_frac"),
+    }
+
+
+class FinishResponse(BaseModel):
+    session_id: str
+    sim_time_s: int
+    sim_steps: int
+    arrived: bool
+    rl: SimOutput
+
+
+@app.post("/session/finish", response_model=FinishResponse)
+def finish(request: Request, session_id: str | None = None) -> FinishResponse:
+    """After the real train has arrived: run the RL simulator to the end of the route.
+
+    From here the policy drives on its own simulator's state (speed, position,
+    acceleration, energy, notch), one decision per simulated second with the same
+    floor rule, as in training. Stops on arrival or at 2 x deadline.
+    The driver simulator is left as it is."""
+    s = _session(request, session_id)
+    with s.lock:
+        if request.app.state.session is not s:
+            raise HTTPException(409, "Session was replaced")
+        n, sim = s.normalizer, s.rl_sim
+        limit_s = int(TIME_MAX * n.deadline_s)
+        steps: list[dict] = []
+        target = s.prev_target or 0.0
+        try:
+            while not sim.finished and s.sim_time_s < limit_s:
+                st = sim.state or {}
+                obs, _ = n.observation(
+                    speed_mps=float(st.get("speed_mps", 0.0)),
+                    acceleration_mps2=float(st.get("acceleration_mps2", 0.0)),
+                    distance_m=float(st.get("position_m", 0.0)),
+                    step_s=s.sim_time_s,
+                    step_energy_kwh=sim.last_step_energy_kwh,
+                    notch=float(st.get("notch", 0)),
+                    notch_max=float(st.get("notch_max", 8)),
+                    prev_target=s.prev_target,
+                )
+                _, a = run_policy(s.actor, obs, False)
+                target = 0.0 if a < COAST_BELOW else a
+                step_together([sim], [floor_command(sim, target, FLOOR_BAND_MPS)])
+                s.sim_time_s += 1
+                s.prev_target = target
+                steps.append(_step_record(s, sim))
+        except SimulatorError as exc:
+            raise HTTPException(500, str(exc)) from None
+        st = sim.state or {}
+        pos = float(st.get("position_m", 0.0))
+        lon, lat = s.geo.lonlat_at(pos)
+        request.app.state.db.add_prediction(
+            session_id=s.id, source="rl_finish", time_s=float(s.sim_time_s),
+            speed_mps=float(st.get("speed_mps", 0.0)), prev_speed_mps=0.0,
+            longitude=lon, latitude=lat, gps_offset_m=0.0, distance_m=pos,
+            speed_limit_mps=float(st.get("speed_limit_mps", 0.0)),
+            observation=[], raw_action=0.0, rl_output=target,
+            rl_command=sim.last_command or {}, driver_ratio=0.0, driver_command={},
+            sim_steps=len(steps), rl_sim_state=sim.state, driver_sim_state=s.driver_sim.state,
+            rl_sim_steps=steps, driver_sim_steps=[],
+        )
+        return FinishResponse(
+            session_id=s.id, sim_time_s=s.sim_time_s, sim_steps=len(steps),
+            arrived=bool(sim.finished),
+            rl=SimOutput(command=sim.last_command or {}, state=sim.state,
+                         lonlat=[lon, lat], steps=steps),
         )
 
 
