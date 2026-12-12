@@ -1,11 +1,32 @@
+# Everything for the live experiment: inference server + simulator, and the web app.
+#
+#   docker compose up -d --build     first time, and after pulling new code
+#   docker compose up -d             later starts
+#   docker compose down              stop
+#
+# Then open http://localhost:8080 . The database and session files are kept in ./data.
+# WEB_DIR (in .env or the shell) points at the train-das web app, default ../train-das/web.
+
 services:
-    erl-inference:
-        build:
-            context: .
-            dockerfile: Dockerfile
-        ports:
-        - "8000:8000"
-        environment:
-        - ENV=production
-        volumes:
-        - ./checkpoints:/app/checkpoints
+  api:
+    build: .
+    image: erl-inference:latest
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      CORS_ORIGINS: "*"
+
+  web:
+    build:
+      context: docker/web
+      additional_contexts:
+        web: ${WEB_DIR:-../train-das/web}
+    image: erl-live-web:latest
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - api

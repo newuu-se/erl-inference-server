@@ -8,7 +8,12 @@ on real-train data and shadows it with two NeTrainSim simulations:
 
 Every `/predict` call is logged to SQLite with the policy output and both simulator states.
 
-NeTrainSim only runs on Linux, so on Windows run everything inside WSL.
+**To run it on a laptop for the experiment (Windows or macOS), follow [SETUP.md](SETUP.md):**
+Docker builds the simulator, the server and the web app, and `docker compose up -d --build`
+starts them.
+
+The rest of this file is for development. NeTrainSim only runs on Linux, so on Windows
+develop inside WSL.
 
 ## Run (WSL)
 

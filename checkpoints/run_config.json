@@ -1,0 +1,24 @@
+{
+ "started": "2026-11-29 15:06:32",
+ "trip": "forward",
+ "target_semantics": "floor",
+ "floor_band_mps": 0.01,
+ "mu_init_a": 0.85,
+ "sigma_init_a": 0.02,
+ "advantage": "batch",
+ "gae_lambda": 0.95,
+ "weights": {
+  "energy": 3.0,
+  "pace": 0.0,
+  "overspeed": 1.0,
+  "smooth": 0.15,
+  "arrival": 200.0,
+  "on_time": 2000.0,
+  "late_penalty": 5000.0,
+  "late_per_s": 5.0,
+  "timeout": 1500.0
+ },
+ "deadline_s": 7680,
+ "ablate_time": false,
+ "seed": null
+}

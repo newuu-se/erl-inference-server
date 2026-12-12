@@ -15,7 +15,14 @@ wheels/
 # Environment variables
 .env
 
-checkpoints
+# only the two policies the server uses are kept in git
+checkpoints/*
+!checkpoints/policy_best.pth
+!checkpoints/run_config.json
+!checkpoints/return/
+checkpoints/return/*
+!checkpoints/return/policy_best.pth
+!checkpoints/return/run_config.json
 
 # Server runtime data
 data/
