@@ -99,7 +99,7 @@ train-experiment/
 
 `erl-inference-server` is private: Git asks you to sign in to a GitHub account that has
 access. NeTrainSim does not need to be cloned; the build downloads it from GitHub
-(`newuu-se/NeTrainSim`, pinned to the tested commit).
+(`newuu-se/NeTrainSim`, branch `interactive-mode-speed`).
 
 ---
 
@@ -110,8 +110,9 @@ cd dockerize
 docker compose up -d --build
 ```
 
-The first build takes 10 to 20 minutes: it compiles the simulator, installs PyTorch
-(CPU version) and builds the web app. Later starts take seconds.
+The first build takes 15 to 30 minutes and downloads about 1.5 GB: it compiles the
+simulator, installs PyTorch (CPU version) and builds the web app. The server image takes
+about 2.4 GB of disk. Later starts take seconds.
 
 Check that both are up:
 
@@ -168,6 +169,7 @@ docker compose ps
 | Stop | `docker compose down` |
 | Server log | `docker compose logs -f api` |
 | Update to new code | `git pull` in both folders, then `docker compose up -d --build` |
+| Pick up new simulator commits | `docker compose build --no-cache api`, then `docker compose up -d` |
 | Web app in another folder | set `WEB_DIR=/path/to/train-das/web` in a `.env` file next to `docker-compose.yaml` |
 
 Both containers restart by themselves when Docker Desktop starts, unless you stopped them

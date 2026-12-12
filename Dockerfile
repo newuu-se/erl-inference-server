@@ -4,8 +4,10 @@
 # ── 1. Compile the simulator ────────────────────────────────────────────────
 FROM ubuntu:24.04 AS simulator
 ARG NETRAINSIM_REPO=https://github.com/newuu-se/NeTrainSim.git
-# branch interactive-mode-speed: interactive mode (-I) with speed targets and next-stop distance
-ARG NETRAINSIM_REF=0a624d7728f6655b5e22cd56f36833a4e15561e1
+# branch with interactive mode (-I), speed targets and next-stop distance.
+# A branch name, tag or commit. Docker caches this step: after new commits on the branch,
+# rebuild with  docker compose build --no-cache api  (or pass a commit here).
+ARG NETRAINSIM_REF=interactive-mode-speed
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates git cmake make g++ qt6-base-dev \
