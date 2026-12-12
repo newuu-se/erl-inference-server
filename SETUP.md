@@ -97,8 +97,7 @@ train-experiment/
   train-das/      web app (web/)
 ```
 
-`erl-inference-server` is private: Git asks you to sign in to a GitHub account that has
-access. NeTrainSim does not need to be cloned; the build downloads it from GitHub
+All three repositories are public, so no GitHub account is needed. NeTrainSim does not need to be cloned; the build downloads it from GitHub
 (`newuu-se/NeTrainSim`, branch `interactive-mode-speed`).
 
 ---
