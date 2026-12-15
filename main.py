@@ -3,7 +3,7 @@
 Flow:
   POST /route     check the nodes, links, trains and lon/lat files and return the
                   route to draw, without starting anything.
-  POST /session   upload the same four files. The server builds the
+  POST /session   use the four built-in sample route files. The server builds the
                   route normalizer, measures the pace schedule (one full-speed
                   simulator trip, as in training) and starts two NeTrainSim
                   processes in interactive mode (-n, -l, -t, -I):
@@ -70,6 +70,12 @@ SIMULATOR_BIN = _path(
 )
 DATABASE_PATH = _path("DATABASE_PATH", "data/inference.db")
 SESSIONS_DIR = _path("SESSIONS_DIR", "sessions")
+SESSION_ROUTE_FILES = {
+    "nodes": PROJECT_DIR / "samples" / "route" / "nodes.dat",
+    "links": PROJECT_DIR / "samples" / "route" / "links.dat",
+    "trains": PROJECT_DIR / "samples" / "route" / "trains_forward.dat",
+    "geo": PROJECT_DIR / "samples" / "nodes_lonlat.csv",
+}
 
 
 # ── Policy ──────────────────────────────────────────────────────────────────
@@ -168,6 +174,18 @@ def _read_upload(upload: UploadFile) -> str:
         return upload.file.read().decode("utf-8-sig")
     except UnicodeDecodeError:
         raise HTTPException(400, f"{upload.filename}: not a text file") from None
+
+
+def _read_session_route_files() -> tuple[str, str, str, str]:
+    texts: list[str] = []
+    for name, path in SESSION_ROUTE_FILES.items():
+        try:
+            texts.append(path.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            raise HTTPException(500, f"Required session route file not found: {path}") from None
+        except UnicodeDecodeError:
+            raise HTTPException(500, f"Required session route file is not text: {path}") from None
+    return texts[0], texts[1], texts[2], texts[3]
 
 
 def build_route(nodes_text: str, links_text: str, trains_text: str,
@@ -278,16 +296,12 @@ def health(request: Request) -> dict:
 @app.post("/session")
 def start_session(
     request: Request,
-    nodes_file: UploadFile = File(..., description="NeTrainSim nodes file (-n)"),
-    links_file: UploadFile = File(..., description="NeTrainSim links file (-l)"),
-    trains_file: UploadFile = File(..., description="NeTrainSim trains file (-t)"),
-    geo_file: UploadFile = File(..., description=ROUTE_FILES_DOC["geo_file"]),
     trip: Literal["forward", "return"] = Form("forward", description="Which policy checkpoint to use"),
     deadline_s: int | None = Form(None, description="Trip deadline in s; default from the checkpoint's run_config.json"),
 ) -> dict:
     """Set up the normalizer from the route files and start both simulators.
     Replaces any running session."""
-    texts = [_read_upload(f) for f in (nodes_file, links_file, trains_file, geo_file)]
+    texts = _read_session_route_files()
     with request.app.state.session_lock:
         old = request.app.state.session
         request.app.state.session = None
@@ -298,8 +312,10 @@ def start_session(
         request.app.state.db.add_session(
             id=s.id, trip=s.trip, checkpoint=str(s.checkpoint),
             deadline_s=s.normalizer.deadline_s, route_length_m=s.normalizer.route.length_m,
-            nodes_file=nodes_file.filename or "", links_file=links_file.filename or "",
-            trains_file=trains_file.filename or "", geo_file=geo_file.filename or "",
+            nodes_file=str(SESSION_ROUTE_FILES["nodes"]),
+            links_file=str(SESSION_ROUTE_FILES["links"]),
+            trains_file=str(SESSION_ROUTE_FILES["trains"]),
+            geo_file=str(SESSION_ROUTE_FILES["geo"]),
         )
         request.app.state.session = s
     return {**s.info(), "route": s.geo.geometry(s.normalizer.route),

@@ -42,16 +42,15 @@ the server sets `LD_LIBRARY_PATH` to the binary's folder, where `libNeTrainSimCo
 
 ## API
 
-### `POST /session` (multipart form)
+### `POST /session`
 
 | Field | |
 |---|---|
-| `nodes_file`, `links_file`, `trains_file` | NeTrainSim input files (passed to the simulator as `-n`, `-l`, `-t`) |
-| `geo_file` | the track's real longitude/latitude (see below) |
 | `trip` | `forward` (default) or `return`: picks the checkpoint and its deadline |
 | `deadline_s` | optional; default `deadline_s` from the checkpoint's `run_config.json` (forward 7680, return 7560) |
 
-Builds the normalizer from the files, measures the pace schedule (one full-speed
+Builds the normalizer from the built-in files in `samples/route/` and
+`samples/nodes_lonlat.csv`, measures the pace schedule (one full-speed
 simulator trip, as in training, about 3 s) and starts both simulators with `-I`.
 Replaces any running session. `GET /session` shows it, `DELETE /session` stops it.
 The response includes `route`, the same geometry as `POST /route`.
@@ -79,10 +78,7 @@ so a client can draw the route as soon as the files are chosen:
 returns it for the running session.
 
 ```bash
-curl -F nodes_file=@../data/nodesFile_24_stations.dat \
-     -F links_file=@../train-routes/tash-khodji/netrainsim_v2/linksFile_v2_fixed_speed.dat \
-     -F trains_file=@../train-routes/tash-khodji/netrainsim_v2/trainsFile_rl.dat \
-     -F geo_file=@samples/nodes_lonlat.csv      -F trip=forward  http://localhost:8000/session
+curl -F trip=forward http://localhost:8000/session
 ```
 
 ### `POST /predict` (JSON)

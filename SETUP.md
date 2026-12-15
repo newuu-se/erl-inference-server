@@ -127,17 +127,9 @@ docker compose ps
 
 1. Open **http://localhost:8080**. The badge at the top right should say *server online*.
    The *Server URL* box should read `/api`.
-2. Choose the four files. For the Tashkent–Khodjikent training route they are in
-   `dockerize/samples`:
-
-   | Box | File |
-   |---|---|
-   | Nodes file | `samples/route/nodes.dat` |
-   | Links file | `samples/route/links.dat` |
-   | Trains file | `samples/route/trains_forward.dat` (or `trains_return.dat` with *Trip: return*) |
-   | Node lon/lat table | `samples/nodes_lonlat.csv` |
-
-   Each file gets a green tick, then the route is drawn on the map.
+2. The route is loaded from the built-in Tashkent–Khodjikent files in
+   `dockerize/samples`: `samples/route/nodes.dat`, `samples/route/links.dat`,
+   `samples/route/trains_forward.dat`, and `samples/nodes_lonlat.csv`.
 3. Press **Start session** (a few seconds).
 4. Press **Test drive** to replay a train along the route, or **Device GPS** on the train.
    When the real train arrives, press **Arrived: finish RL trip** (the test drive does it

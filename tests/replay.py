@@ -51,11 +51,7 @@ def to_lonlat(distance_m: float) -> tuple[float, float]:
 
 client = httpx.Client(base_url=args.url, timeout=120)
 t0 = time.time()
-with (files["nodes"].open("rb") as n, files["links"].open("rb") as l,
-      files["trains"].open("rb") as t, files["geo"].open("rb") as g):
-    r = client.post("/session", files={"nodes_file": n, "links_file": l, "trains_file": t,
-                                       "geo_file": g},
-                    data={"trip": args.trip})
+r = client.post("/session", data={"trip": args.trip})
 r.raise_for_status()
 session = r.json()
 print(f"session {session['session_id']} in {time.time() - t0:.1f} s: "

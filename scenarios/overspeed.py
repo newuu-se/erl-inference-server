@@ -28,10 +28,7 @@ route = Route(parse_nodes(Path(args.nodes).read_text()), parse_links(Path(args.l
 geo = GeoTrack(*parse_geo_table(Path(args.geo).read_text()), route)
 
 client = httpx.Client(base_url=args.url, timeout=60)
-with (open(args.nodes, "rb") as n, open(args.links, "rb") as l, open(args.trains, "rb") as t,
-      open(args.geo, "rb") as g):
-    client.post("/session", files={"nodes_file": n, "links_file": l, "trains_file": t,
-                                   "geo_file": g}).raise_for_status()
+client.post("/session").raise_for_status()
 
 distance, speed = 500.0, 0.0
 failures = 0
