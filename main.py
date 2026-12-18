@@ -1,223 +1,593 @@
-"""FastAPI inference service for ERL continuous-policy checkpoints."""
+"""FastAPI inference server for the ERL continuous-target policy.
 
+Flow:
+  POST /route     check the nodes, links, trains and lon/lat files and return the
+                  route to draw, without starting anything.
+  POST /session   use the four built-in sample route files. The server builds the
+                  route normalizer, measures the pace schedule (one full-speed
+                  simulator trip, as in training) and starts two NeTrainSim
+                  processes in interactive mode (-n, -l, -t, -I):
+                    "rl"     driven by the policy's target,
+                    "driver" driven by the real driver's speed / speed limit.
+  POST /predict   real-train speed, previous speed and GPS longitude/latitude. The server
+                  builds the 19 normalized features, runs the policy, advances both
+                  simulators to the current trip time and returns both states.
+                  Every call is logged to SQLite.
+"""
+
+from __future__ import annotations
+
+import json
 import math
 import os
+import shutil
+import threading
+import time
+import uuid
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated
+from typing import Literal
 
 import numpy as np
 import torch
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request
-from pydantic import BaseModel, Field, field_validator
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 from tianshou.utils.net.common import Net
 from tianshou.utils.net.continuous import ContinuousActorProbabilistic
 from torch.distributions import Independent, Normal
 
+from db import Database
+from geo import GeoTableError, GeoTrack, parse_geo_table
+from route import OBSERVATION_NAMES, TIME_MAX, Normalizer, Route, pace_schedule, parse_links, parse_nodes, parse_train
+from simulator import Simulator, SimulatorError, floor_command, full_speed_positions, step_together
 
 PROJECT_DIR = Path(__file__).resolve().parent
-OBSERVATION_SIZE = 19
-HIDDEN_SIZES = [256, 128, 64]
-COAST_BELOW = 0.1
-DEVICE = torch.device("cpu")
-
 load_dotenv(PROJECT_DIR / ".env")
 
-
-Observation = tuple[
-    Annotated[
-        float,
-        Field(description="Index 0: Current train speed, normalized by the speed scale."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 1: Train position as a fraction of the full route length (0 at start, 1 at end)."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 2: Current track grade, normalized by the grade scale; uphill is positive."),
-    ],
-    Annotated[float, Field(description="Index 3: Current track curvature value.")],
-    Annotated[
-        float,
-        Field(description="Index 4: Energy consumed in the last simulator step, normalized by the energy scale."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 5: Current speed limit, normalized by the speed scale."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 6: Elapsed time as a fraction of the trip deadline, capped at 2."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 7: Fraction of the route behind the pace schedule; zero means on or ahead of pace."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 8: Current acceleration, normalized by the acceleration scale."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 9: Simulator-selected locomotive notch divided by the maximum notch (0 to 1)."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 10: Mean track grade over the next 0.5 km, normalized by the grade scale."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 11: Mean track grade over the next 1 km, normalized by the grade scale."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 12: Mean track grade over the next 2 km, normalized by the grade scale."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 13: Lowest speed limit over the next 0.5 km, normalized by the speed scale."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 14: Lowest speed limit over the next 1 km, normalized by the speed scale."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 15: Lowest speed limit over the next 2 km, normalized by the speed scale."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 16: Distance to the next station or trip end, divided by 10 km and capped at 1."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 17: Previous effective target as a fraction of the speed limit; zero means coast or no prior action."),
-    ],
-    Annotated[
-        float,
-        Field(description="Index 18: Previous action coast flag: 1 for coast, otherwise 0; before the first action it is 0."),
-    ],
-]
+OBSERVATION_SIZE = 19
+HIDDEN_SIZES = [256, 128, 64]
+COAST_BELOW = 0.1  # policy outputs below this coast (train_env.COAST_BELOW)
+FLOOR_BAND_MPS = 0.01  # train_env.FLOOR_BAND_MPS
+MIN_DRIVER_FRAC = 0.001  # driver target at standstill (the simulator rejects 0)
+MAX_ADVANCE_S = 6 * 3600  # one /predict never advances the simulators more than this
+DEVICE = torch.device("cpu")
 
 
-class PredictionRequest(BaseModel):
-    observation: Observation = Field(
-        description=(
-            "The 19 normalized observations in index order. Each array position "
-            "has an individual description."
-        )
-    )
-    stochastic: bool = False
-
-    @field_validator("observation")
-    @classmethod
-    def observation_values_must_be_finite(
-        cls, values: Observation
-    ) -> Observation:
-        if not all(math.isfinite(value) for value in values):
-            raise ValueError("observation values must all be finite")
-        return values
+def _path(name: str, default: str) -> Path:
+    p = Path(os.environ.get(name, "").strip() or default).expanduser()
+    return p if p.is_absolute() else PROJECT_DIR / p
 
 
-class PredictionResponse(BaseModel):
-    raw_action: float
-    target_fraction: float
-    effective_target: float
-    coasting: bool
-    command: dict[str, bool | float]
+CHECKPOINTS = {
+    "forward": _path("MODEL_CHECKPOINT_PATH", "checkpoints/policy_best.pth"),
+    "return": _path("MODEL_CHECKPOINT_PATH_RETURN", "checkpoints/return/policy_best.pth"),
+}
+SIMULATOR_BIN = _path(
+    "NETRAINSIM_BIN", "../NeTrainSim/build-linux/src/NeTrainSimConsole/NeTrainSim"
+)
+DATABASE_PATH = _path("DATABASE_PATH", "data/inference.db")
+SESSIONS_DIR = _path("SESSIONS_DIR", "sessions")
+SESSION_ROUTE_FILES = {
+    "nodes": PROJECT_DIR / "samples" / "route" / "nodes.dat",
+    "links": PROJECT_DIR / "samples" / "route" / "links.dat",
+    "trains": PROJECT_DIR / "samples" / "route" / "trains_forward.dat",
+    "geo": PROJECT_DIR / "samples" / "nodes_lonlat.csv",
+}
 
 
-def build_actor() -> ContinuousActorProbabilistic:
-    preprocess_net = Net(state_shape=(OBSERVATION_SIZE,), hidden_sizes=HIDDEN_SIZES)
-    return ContinuousActorProbabilistic(
-        preprocess_net=preprocess_net,
-        action_shape=(1,),
-        unbounded=True,
-    ).to(DEVICE)
-
-
-def load_actor() -> ContinuousActorProbabilistic:
-    checkpoint_setting = os.environ.get("MODEL_CHECKPOINT_PATH", "").strip()
-    if not checkpoint_setting:
-        raise RuntimeError(
-            "MODEL_CHECKPOINT_PATH must be set in dockerize/.env or the environment"
-        )
-
-    checkpoint_path = Path(checkpoint_setting).expanduser()
-    if not checkpoint_path.is_absolute():
-        checkpoint_path = PROJECT_DIR / checkpoint_path
+# ── Policy ──────────────────────────────────────────────────────────────────
+def load_actor(checkpoint_path: Path) -> ContinuousActorProbabilistic:
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"Model checkpoint not found: {checkpoint_path}")
-
     checkpoint = torch.load(checkpoint_path, map_location=DEVICE, weights_only=True)
-    if not isinstance(checkpoint, dict):
-        raise ValueError(
-            f"{checkpoint_path} is not a continuous-policy checkpoint produced by this ERL trainer"
-        )
-
     prefix = next(
-        (
-            candidate
-            for candidate in ("policy.actor.", "actor.")
-            if candidate + "sigma_param" in checkpoint
-        ),
+        (p for p in ("policy.actor.", "actor.")
+         if isinstance(checkpoint, dict) and p + "sigma_param" in checkpoint),
         None,
     )
     if prefix is None:
-        raise ValueError(
-            f"{checkpoint_path} is not a continuous-policy checkpoint produced by this ERL trainer"
-        )
-    actor_state = {
-        key.removeprefix(prefix): value
-        for key, value in checkpoint.items()
-        if key.startswith(prefix)
-    }
-    actor = build_actor()
-    actor.load_state_dict(actor_state, strict=True)
+        raise ValueError(f"{checkpoint_path} is not a continuous-policy checkpoint")
+    actor = ContinuousActorProbabilistic(
+        preprocess_net=Net(state_shape=(OBSERVATION_SIZE,), hidden_sizes=HIDDEN_SIZES),
+        action_shape=(1,),
+        unbounded=True,
+    ).to(DEVICE)
+    actor.load_state_dict(
+        {k.removeprefix(prefix): v for k, v in checkpoint.items() if k.startswith(prefix)},
+        strict=True,
+    )
     actor.eval()
     return actor
 
 
+def run_policy(actor, obs: np.ndarray, stochastic: bool) -> tuple[float, float]:
+    """(raw Gaussian output, action a in [0, 1]); a = (clip(raw, -1, 1) + 1) / 2."""
+    with torch.inference_mode():
+        loc_scale, _ = actor(torch.as_tensor(obs, device=DEVICE).unsqueeze(0))
+        dist = Independent(Normal(*loc_scale), 1)
+        raw = float((dist.sample() if stochastic else dist.mode).reshape(-1)[0])
+    return raw, (float(np.clip(raw, -1.0, 1.0)) + 1.0) / 2.0
+
+
+def run_config(checkpoint_path: Path) -> dict:
+    cfg = checkpoint_path.parent / "run_config.json"
+    return json.loads(cfg.read_text()) if cfg.is_file() else {}
+
+
+# ── Session ─────────────────────────────────────────────────────────────────
+@dataclass
+class Session:
+    id: str
+    trip: str
+    checkpoint: Path
+    directory: Path
+    normalizer: Normalizer
+    geo: GeoTrack
+    actor: ContinuousActorProbabilistic
+    rl_sim: Simulator
+    driver_sim: Simulator
+    started_monotonic: float = field(default_factory=time.monotonic)
+    sim_time_s: int = 0
+    prev_target: float | None = None
+    last_distance_m: float | None = None
+    predictions: int = 0
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def close(self):
+        for sim in (self.rl_sim, self.driver_sim):
+            try:
+                sim.close()
+            except Exception:
+                pass
+
+    def info(self) -> dict:
+        r = self.normalizer.route
+        return {
+            "session_id": self.id,
+            "trip": self.trip,
+            "checkpoint": str(self.checkpoint),
+            "deadline_s": self.normalizer.deadline_s,
+            "route_length_m": r.length_m,
+            "path_nodes": len(r.path_nodes),
+            "train_length_m": r.train.length_m,
+            "geo": {
+                "mapping": self.geo.mapping,
+                "matched_nodes": self.geo.matched_nodes,
+                "geo_length_m": self.geo.geo_length_m,
+                "length_difference_m": self.geo.geo_length_m - r.length_m,
+            },
+            "normalization": {
+                "speed_scale_mps": self.normalizer.speed_scale,
+                "max_route_speed_limit_mps": r.max_speed_limit_mps,
+                "max_abs_route_grade_perc": r.max_abs_grade_perc,
+            },
+            "sim_time_s": self.sim_time_s,
+            "predictions": self.predictions,
+        }
+
+
+def _read_upload(upload: UploadFile) -> str:
+    try:
+        return upload.file.read().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(400, f"{upload.filename}: not a text file") from None
+
+
+def _read_session_route_files() -> tuple[str, str, str, str]:
+    texts: list[str] = []
+    for name, path in SESSION_ROUTE_FILES.items():
+        try:
+            texts.append(path.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            raise HTTPException(500, f"Required session route file not found: {path}") from None
+        except UnicodeDecodeError:
+            raise HTTPException(500, f"Required session route file is not text: {path}") from None
+    return texts[0], texts[1], texts[2], texts[3]
+
+
+def build_route(nodes_text: str, links_text: str, trains_text: str,
+                geo_text: str) -> tuple[Route, GeoTrack]:
+    try:
+        route = Route(parse_nodes(nodes_text), parse_links(links_text), parse_train(trains_text))
+    except (ValueError, IndexError, KeyError) as exc:
+        raise HTTPException(400, f"Could not read the route files: {exc}") from None
+    try:
+        geo = GeoTrack(*parse_geo_table(geo_text), route)
+    except GeoTableError as exc:
+        raise HTTPException(400, f"lon/lat table: {exc}") from None
+    return route, geo
+
+
+def create_session(nodes_text: str, links_text: str, trains_text: str, geo_text: str,
+                   trip: str, deadline_s: int | None, actors: dict) -> Session:
+    route, geo = build_route(nodes_text, links_text, trains_text, geo_text)
+
+    checkpoint = CHECKPOINTS[trip]
+    if checkpoint not in actors:
+        actors[checkpoint] = load_actor(checkpoint)
+    if deadline_s is None:
+        deadline_s = run_config(checkpoint).get("deadline_s")
+    if not deadline_s:
+        raise HTTPException(400, "deadline_s is required (no run_config.json next to the checkpoint)")
+
+    sid = uuid.uuid4().hex[:12]
+    directory = SESSIONS_DIR / sid
+    directory.mkdir(parents=True)
+    files = {"nodes": nodes_text, "links": links_text, "trains": trains_text, "geo": geo_text}
+    paths = {}
+    for name, text in files.items():
+        paths[name] = directory / (f"{name}.dat" if name != "geo" else "geo.txt")
+        paths[name].write_text(text)
+    args = (str(SIMULATOR_BIN), paths["nodes"], paths["links"], paths["trains"], directory)
+
+    try:
+        positions = full_speed_positions(*args, max_steps=2 * deadline_s)
+        normalizer = Normalizer(route, int(deadline_s), pace_schedule(positions, int(deadline_s)))
+        rl_sim = Simulator(*args, name="rl")
+        driver_sim = Simulator(*args, name="driver")
+        # first second coasts, as train_env.reset() does
+        step_together([rl_sim, driver_sim], [{"coast": True}, {"coast": True}])
+    except SimulatorError as exc:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise HTTPException(500, f"Simulator failed to start: {exc}") from None
+
+    return Session(
+        id=sid, trip=trip, checkpoint=checkpoint, directory=directory,
+        normalizer=normalizer, geo=geo, actor=actors[checkpoint],
+        rl_sim=rl_sim, driver_sim=driver_sim, sim_time_s=1,
+    )
+
+
+# ── App ─────────────────────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.actor = load_actor()
+    if not SIMULATOR_BIN.is_file():
+        raise RuntimeError(f"NeTrainSim binary not found: {SIMULATOR_BIN} (set NETRAINSIM_BIN)")
+    app.state.db = Database(DATABASE_PATH)
+    app.state.actors = {CHECKPOINTS["forward"]: load_actor(CHECKPOINTS["forward"])}
+    app.state.session = None
+    app.state.session_lock = threading.Lock()
     yield
+    if app.state.session is not None:
+        app.state.session.close()
+    app.state.db.close()
 
 
 app = FastAPI(
     title="ERL Inference API",
-    description="Continuous-policy inference for the ERL train-control model.",
+    description="Train-control policy inference with two NeTrainSim shadow simulations.",
     lifespan=lifespan,
 )
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+ROUTE_FILES_DOC = {
+    "nodes_file": "NeTrainSim nodes file (-n)",
+    "links_file": "NeTrainSim links file (-l)",
+    "trains_file": "NeTrainSim trains file (-t)",
+    "geo_file": "Real longitude/latitude of the track: CSV with lon,lat columns (and "
+                "optionally node_id), rows in order along the line, or a GeoJSON LineString. "
+                "Its length must match the route within 50 m.",
+}
 
 
-@app.post("/predict", response_model=PredictionResponse)
-def predict(payload: PredictionRequest, request: Request) -> PredictionResponse:
-    actor: ContinuousActorProbabilistic = request.app.state.actor
-    observation = torch.as_tensor(
-        np.asarray(payload.observation, dtype=np.float32), device=DEVICE
-    ).unsqueeze(0)
+def _session(request: Request, session_id: str | None = None) -> Session:
+    s: Session | None = request.app.state.session
+    if s is None:
+        raise HTTPException(409, "No session: POST /session with the route files first")
+    if session_id is not None and session_id != s.id:
+        raise HTTPException(409, f"Session {session_id} is not the active session ({s.id})")
+    return s
 
-    with torch.inference_mode():
-        loc_scale, _ = actor(observation)
-        distribution = Independent(Normal(*loc_scale), 1)
-        raw_tensor = distribution.sample() if payload.stochastic else distribution.mode
-        raw_action = float(raw_tensor.reshape(-1)[0].item())
 
-    target_fraction = (float(np.clip(raw_action, -1.0, 1.0)) + 1.0) / 2.0
-    coasting = target_fraction < COAST_BELOW
-    effective_target = 0.0 if coasting else target_fraction
-    command: dict[str, bool | float] = (
-        {"coast": True}
-        if coasting
-        else {"target_frac": effective_target}
+@app.get("/health")
+def health(request: Request) -> dict:
+    s = request.app.state.session
+    return {"status": "ok", "session_id": s.id if s else None}
+
+
+@app.post("/session")
+def start_session(
+    request: Request,
+    trip: Literal["forward", "return"] = Form("forward", description="Which policy checkpoint to use"),
+    deadline_s: int | None = Form(None, description="Trip deadline in s; default from the checkpoint's run_config.json"),
+) -> dict:
+    """Set up the normalizer from the route files and start both simulators.
+    Replaces any running session."""
+    texts = _read_session_route_files()
+    with request.app.state.session_lock:
+        old = request.app.state.session
+        request.app.state.session = None
+        if old is not None:
+            with old.lock:
+                old.close()
+        s = create_session(*texts, trip, deadline_s, request.app.state.actors)
+        request.app.state.db.add_session(
+            id=s.id, trip=s.trip, checkpoint=str(s.checkpoint),
+            deadline_s=s.normalizer.deadline_s, route_length_m=s.normalizer.route.length_m,
+            nodes_file=str(SESSION_ROUTE_FILES["nodes"]),
+            links_file=str(SESSION_ROUTE_FILES["links"]),
+            trains_file=str(SESSION_ROUTE_FILES["trains"]),
+            geo_file=str(SESSION_ROUTE_FILES["geo"]),
+        )
+        request.app.state.session = s
+    return {**s.info(), "route": s.geo.geometry(s.normalizer.route),
+            "rl_sim_state": s.rl_sim.state, "driver_sim_state": s.driver_sim.state}
+
+
+@app.post("/route")
+def preview_route(
+    nodes_file: UploadFile = File(..., description=ROUTE_FILES_DOC["nodes_file"]),
+    links_file: UploadFile = File(..., description=ROUTE_FILES_DOC["links_file"]),
+    trains_file: UploadFile = File(..., description=ROUTE_FILES_DOC["trains_file"]),
+    geo_file: UploadFile = File(..., description=ROUTE_FILES_DOC["geo_file"]),
+) -> dict:
+    """Check the four files and return the route to draw (line, stations, limits,
+    grades), without starting a session."""
+    route, geo = build_route(*[_read_upload(f) for f in (nodes_file, links_file, trains_file, geo_file)])
+    return geo.geometry(route)
+
+
+@app.get("/session/route")
+def session_route(request: Request) -> dict:
+    s = _session(request)
+    return s.geo.geometry(s.normalizer.route)
+
+
+@app.get("/session")
+def get_session(request: Request) -> dict:
+    return _session(request).info()
+
+
+@app.delete("/session")
+def stop_session(request: Request) -> dict:
+    with request.app.state.session_lock:
+        s = _session(request)
+        with s.lock:
+            s.close()
+        request.app.state.session = None
+    return {"stopped": s.id}
+
+
+class PredictRequest(BaseModel):
+    speed_mps: float = Field(ge=0, description="Current real-train speed (m/s)")
+    prev_speed_mps: float = Field(ge=0, description="Previous real-train speed (m/s)")
+    longitude: float = Field(ge=-180, le=180, description="GPS longitude (degrees, WGS84)")
+    latitude: float = Field(ge=-90, le=90, description="GPS latitude (degrees, WGS84)")
+    dt_s: float = Field(1.0, gt=0, description="Seconds between the previous and current speed")
+    time_s: float | None = Field(
+        None, ge=0,
+        description="Seconds since departure. The simulators are advanced to this time. "
+                    "Default: wall-clock time since POST /session.",
     )
-    return PredictionResponse(
-        raw_action=raw_action,
-        target_fraction=target_fraction,
-        effective_target=effective_target,
-        coasting=coasting,
-        command=command,
-    )
+    session_id: str | None = Field(None, description="Optional check that this is the active session")
+    stochastic: bool = Field(False, description="Sample the policy instead of taking its mean")
+
+
+class SimStep(BaseModel):
+    """One simulated second."""
+    t: int = Field(description="Simulator time (s)")
+    position_m: float
+    speed_mps: float
+    energy_kwh: float = Field(description="Energy consumed so far (kWh)")
+    lon: float
+    lat: float
+    command: float | None = Field(description="target fraction of the limit, null = coast")
+
+
+class SimOutput(BaseModel):
+    command: dict
+    state: dict | None
+    lonlat: list[float] | None = Field(None, description="Where the simulated train is, [lon, lat]")
+    steps: list[SimStep] = Field(
+        default_factory=list,
+        description="Every second simulated by this call, oldest first (the last one is `state`)")
+
+
+class RLOutput(SimOutput):
+    output: float = Field(description="Policy output a in [0, 1], target as a fraction of the limit")
+    raw_action: float
+    effective_target: float = Field(description="0 when a < 0.1 (coast), else a")
+
+
+class DriverOutput(SimOutput):
+    ratio: float = Field(description="Real speed / current speed limit (can exceed 1)")
+
+
+class PredictResponse(BaseModel):
+    session_id: str
+    prediction_id: int
+    time_s: float
+    sim_time_s: int
+    sim_steps: int
+    distance_m: float
+    gps_offset_m: float = Field(description="Distance of the GPS fix from the track")
+    lonlat: list[float] = Field(description="The GPS fix snapped onto the track, [lon, lat]")
+    speed_limit_mps: float
+    acceleration_mps2: float
+    observation: dict[str, float]
+    rl: RLOutput
+    driver: DriverOutput
+
+
+@app.post("/predict", response_model=PredictResponse)
+def predict(payload: PredictRequest, request: Request) -> PredictResponse:
+    s = _session(request, payload.session_id)
+    with s.lock:
+        if request.app.state.session is not s:
+            raise HTTPException(409, "Session was replaced")
+        n = s.normalizer
+        elapsed = (payload.time_s if payload.time_s is not None
+                   else time.monotonic() - s.started_monotonic)
+        distance, offset = s.geo.locate(payload.longitude, payload.latitude,
+                                        near_route_m=s.last_distance_m)
+        acceleration = (payload.speed_mps - payload.prev_speed_mps) / payload.dt_s
+
+        # energy and notch come from the RL simulator: the real train reports neither
+        rl_state = s.rl_sim.state or {}
+        obs, feats = n.observation(
+            speed_mps=payload.speed_mps,
+            acceleration_mps2=acceleration,
+            distance_m=distance,
+            step_s=elapsed,
+            step_energy_kwh=s.rl_sim.last_step_energy_kwh,
+            notch=float(rl_state.get("notch", 0)),
+            notch_max=float(rl_state.get("notch_max", 8)),
+            prev_target=s.prev_target,
+        )
+        raw, a = run_policy(s.actor, obs, payload.stochastic)
+        target = 0.0 if a < COAST_BELOW else a
+        limit = feats["speed_limit_mps"]
+
+        # RL simulator: hold a × limit, but coast whenever the SIMULATED train is
+        # faster than that (+ band), re-decided every simulated second from the RL
+        # simulator's own state: the "floor" rule the policy was trained with.
+        rl_command = floor_command(s.rl_sim, target, FLOOR_BAND_MPS)
+        rl_step = lambda sim: floor_command(sim, target, FLOOR_BAND_MPS)  # noqa: E731
+        # driver simulator: always the real driver's speed as a fraction of the
+        # limit, never coast. The simulator needs a fraction in (0, 1].
+        ratio = payload.speed_mps / limit if limit > 0 else 0.0
+        driver_command = {"target_frac": round(min(max(ratio, MIN_DRIVER_FRAC), 1.0), 6)}
+
+        steps = min(max(0, int(math.floor(elapsed)) - s.sim_time_s), MAX_ADVANCE_S)
+        rl_steps: list[dict] = []
+        driver_steps: list[dict] = []
+        try:
+            for _ in range(steps):
+                if s.rl_sim.finished and s.driver_sim.finished:
+                    break
+                was = (s.rl_sim.finished, s.driver_sim.finished)
+                step_together([s.rl_sim, s.driver_sim], [rl_step, driver_command])
+                s.sim_time_s += 1
+                if not was[0]:
+                    rl_steps.append(_step_record(s, s.rl_sim))
+                if not was[1]:
+                    driver_steps.append(_step_record(s, s.driver_sim))
+        except SimulatorError as exc:
+            raise HTTPException(500, str(exc)) from None
+
+        if steps and s.rl_sim.last_command is not None:
+            rl_command = s.rl_sim.last_command  # the command of the last simulated second
+        s.prev_target = target
+        s.last_distance_m = distance
+        s.predictions += 1
+        pid = request.app.state.db.add_prediction(
+            session_id=s.id, time_s=elapsed,
+            speed_mps=payload.speed_mps, prev_speed_mps=payload.prev_speed_mps,
+            longitude=payload.longitude, latitude=payload.latitude,
+            gps_offset_m=offset, distance_m=distance, speed_limit_mps=limit,
+            observation=obs.tolist(), raw_action=raw, rl_output=a, rl_command=rl_command,
+            driver_ratio=ratio, driver_command=driver_command, sim_steps=steps,
+            rl_sim_state=s.rl_sim.state, driver_sim_state=s.driver_sim.state,
+            rl_sim_steps=rl_steps, driver_sim_steps=driver_steps,
+        )
+        return PredictResponse(
+            session_id=s.id, prediction_id=pid, time_s=elapsed,
+            sim_time_s=s.sim_time_s, sim_steps=steps,
+            distance_m=distance, gps_offset_m=offset, lonlat=s.geo.lonlat_at(distance),
+            speed_limit_mps=limit,
+            acceleration_mps2=acceleration,
+            observation=dict(zip(OBSERVATION_NAMES, obs.tolist())),
+            rl=RLOutput(output=a, raw_action=raw, effective_target=target,
+                        command=rl_command, state=s.rl_sim.state,
+                        lonlat=_sim_lonlat(s, s.rl_sim), steps=rl_steps),
+            driver=DriverOutput(ratio=ratio, command=driver_command, state=s.driver_sim.state,
+                                lonlat=_sim_lonlat(s, s.driver_sim), steps=driver_steps),
+        )
+
+
+def _step_record(s: Session, sim: Simulator) -> dict:
+    st = sim.state or {}
+    pos = float(st.get("position_m", 0.0))
+    lon, lat = s.geo.lonlat_at(pos)
+    cmd = sim.last_command or {}
+    return {
+        "t": s.sim_time_s, "position_m": pos, "speed_mps": float(st.get("speed_mps", 0.0)),
+        "energy_kwh": float(st.get("energy_consumed_kwh_cum", sim.consumed_cum_kwh)),
+        "lon": lon, "lat": lat,
+        "command": None if "coast" in cmd else cmd.get("target_frac"),
+    }
+
+
+class FinishResponse(BaseModel):
+    session_id: str
+    sim_time_s: int
+    sim_steps: int
+    arrived: bool
+    rl: SimOutput
+
+
+@app.post("/session/finish", response_model=FinishResponse)
+def finish(request: Request, session_id: str | None = None) -> FinishResponse:
+    """After the real train has arrived: run the RL simulator to the end of the route.
+
+    From here the policy drives on its own simulator's state (speed, position,
+    acceleration, energy, notch), one decision per simulated second with the same
+    floor rule, as in training. Stops on arrival or at 2 x deadline.
+    The driver simulator is left as it is."""
+    s = _session(request, session_id)
+    with s.lock:
+        if request.app.state.session is not s:
+            raise HTTPException(409, "Session was replaced")
+        n, sim = s.normalizer, s.rl_sim
+        limit_s = int(TIME_MAX * n.deadline_s)
+        steps: list[dict] = []
+        target = s.prev_target or 0.0
+        try:
+            while not sim.finished and s.sim_time_s < limit_s:
+                st = sim.state or {}
+                obs, _ = n.observation(
+                    speed_mps=float(st.get("speed_mps", 0.0)),
+                    acceleration_mps2=float(st.get("acceleration_mps2", 0.0)),
+                    distance_m=float(st.get("position_m", 0.0)),
+                    step_s=s.sim_time_s,
+                    step_energy_kwh=sim.last_step_energy_kwh,
+                    notch=float(st.get("notch", 0)),
+                    notch_max=float(st.get("notch_max", 8)),
+                    prev_target=s.prev_target,
+                )
+                _, a = run_policy(s.actor, obs, False)
+                target = 0.0 if a < COAST_BELOW else a
+                step_together([sim], [floor_command(sim, target, FLOOR_BAND_MPS)])
+                s.sim_time_s += 1
+                s.prev_target = target
+                steps.append(_step_record(s, sim))
+        except SimulatorError as exc:
+            raise HTTPException(500, str(exc)) from None
+        st = sim.state or {}
+        pos = float(st.get("position_m", 0.0))
+        lon, lat = s.geo.lonlat_at(pos)
+        request.app.state.db.add_prediction(
+            session_id=s.id, source="rl_finish", time_s=float(s.sim_time_s),
+            speed_mps=float(st.get("speed_mps", 0.0)), prev_speed_mps=0.0,
+            longitude=lon, latitude=lat, gps_offset_m=0.0, distance_m=pos,
+            speed_limit_mps=float(st.get("speed_limit_mps", 0.0)),
+            observation=[], raw_action=0.0, rl_output=target,
+            rl_command=sim.last_command or {}, driver_ratio=0.0, driver_command={},
+            sim_steps=len(steps), rl_sim_state=sim.state, driver_sim_state=s.driver_sim.state,
+            rl_sim_steps=steps, driver_sim_steps=[],
+        )
+        return FinishResponse(
+            session_id=s.id, sim_time_s=s.sim_time_s, sim_steps=len(steps),
+            arrived=bool(sim.finished),
+            rl=SimOutput(command=sim.last_command or {}, state=sim.state,
+                         lonlat=[lon, lat], steps=steps),
+        )
+
+
+def _sim_lonlat(s: Session, sim: Simulator) -> list[float] | None:
+    return s.geo.lonlat_at(float(sim.state["position_m"])) if sim.state else None
+
+
+@app.get("/predictions")
+def list_predictions(request: Request, session_id: str | None = None, limit: int = 100) -> list[dict]:
+    """Logged /predict calls, newest first (default: the active session)."""
+    sid = session_id or _session(request).id
+    return request.app.state.db.predictions(sid, min(max(limit, 1), 10_000))

@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!requirements.txt
+!*.py
+!samples/
+!checkpoints/policy_best.pth
+!checkpoints/run_config.json
+!checkpoints/return/policy_best.pth
+!checkpoints/return/run_config.json
