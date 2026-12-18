@@ -12,7 +12,7 @@ echo "bad links file:";          code "${files[@]}" -F "links_file=@$NODES" -F "
 short_geo=$(mktemp); head -n 1460 "$GEO" > "$short_geo"
 echo "lon/lat track too short:"; code "${files[@]}" -F "links_file=@$LINKS" -F "geo_file=@$short_geo" "$URL/route"
 rm -f "$short_geo"
-curl -s -X DELETE "$URL/session" >/dev/null || true
+stop_all_sessions
 json=(-H 'content-type: application/json')
 echo "no session:";   code "${json[@]}" -d '{"speed_mps": 1, "prev_speed_mps": 0, "longitude": 69.23, "latitude": 41.26}' "$URL/predict"
 start_session "$TRAINS" forward >/dev/null

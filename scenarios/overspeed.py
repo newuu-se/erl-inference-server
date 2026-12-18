@@ -28,7 +28,7 @@ route = Route(parse_nodes(Path(args.nodes).read_text()), parse_links(Path(args.l
 geo = GeoTrack(*parse_geo_table(Path(args.geo).read_text()), route)
 
 client = httpx.Client(base_url=args.url, timeout=60)
-client.post("/session").raise_for_status()
+session_id = client.post("/session", data={"label": "overspeed scenario"}).raise_for_status().json()["session_id"]
 
 distance, speed = 500.0, 0.0
 failures = 0
@@ -38,7 +38,8 @@ for i in range(12):
     distance += speed * 5
     lon, lat = geo.lonlat_at(distance)
     r = client.post("/predict", json={"speed_mps": speed, "prev_speed_mps": prev, "dt_s": 5,
-                                      "longitude": lon, "latitude": lat, "time_s": 60 + 5 * i})
+                                      "longitude": lon, "latitude": lat, "time_s": 60 + 5 * i,
+                                      "session_id": session_id})
     r.raise_for_status()
     out = r.json()
     d, rl = out["driver"], out["rl"]

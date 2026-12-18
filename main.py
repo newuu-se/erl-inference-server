@@ -3,16 +3,20 @@
 Flow:
   POST /route     check the nodes, links, trains and lon/lat files and return the
                   route to draw, without starting anything.
-  POST /session   use the four built-in sample route files. The server builds the
-                  route normalizer, measures the pace schedule (one full-speed
-                  simulator trip, as in training) and starts two NeTrainSim
+  POST /session   start a new session from the built-in sample route files. The
+                  server builds the route normalizer, measures the pace schedule (one
+                  full-speed simulator trip, as in training) and starts two NeTrainSim
                   processes in interactive mode (-n, -l, -t, -I):
                     "rl"     driven by the policy's target,
                     "driver" driven by the real driver's speed / speed limit.
-  POST /predict   real-train speed, previous speed and GPS longitude/latitude. The server
-                  builds the 19 normalized features, runs the policy, advances both
-                  simulators to the current trip time and returns both states.
-                  Every call is logged to SQLite.
+                  Several sessions (trains) run at the same time, each with its own
+                  normalizer and its own two simulators.
+  POST /predict   session id, real-train speed, previous speed and GPS longitude/latitude.
+                  The server builds the 19 normalized features, runs the policy, advances
+                  that session's simulators to the current trip time and returns both
+                  states. Every call is logged to SQLite.
+  GET  /sessions  every running session with its latest speeds, energies, positions and
+                  energy history (for the dashboard).
 """
 
 from __future__ import annotations
@@ -53,6 +57,7 @@ COAST_BELOW = 0.1  # policy outputs below this coast (train_env.COAST_BELOW)
 FLOOR_BAND_MPS = 0.01  # train_env.FLOOR_BAND_MPS
 MIN_DRIVER_FRAC = 0.001  # driver target at standstill (the simulator rejects 0)
 MAX_ADVANCE_S = 6 * 3600  # one /predict never advances the simulators more than this
+HISTORY_POINTS = 300  # energy-history points per series in GET /sessions (downsampled)
 DEVICE = torch.device("cpu")
 
 
@@ -70,12 +75,19 @@ SIMULATOR_BIN = _path(
 )
 DATABASE_PATH = _path("DATABASE_PATH", "data/inference.db")
 SESSIONS_DIR = _path("SESSIONS_DIR", "sessions")
-SESSION_ROUTE_FILES = {
-    "nodes": PROJECT_DIR / "samples" / "route" / "nodes.dat",
-    "links": PROJECT_DIR / "samples" / "route" / "links.dat",
-    "trains": PROJECT_DIR / "samples" / "route" / "trains_forward.dat",
-    "geo": PROJECT_DIR / "samples" / "nodes_lonlat.csv",
-}
+MAX_SESSIONS = int(os.environ.get("MAX_SESSIONS", "").strip() or 10)
+# a session that gets no call for this long is stopped (0 = never)
+SESSION_IDLE_TIMEOUT_S = float(os.environ.get("SESSION_IDLE_TIMEOUT_S", "").strip() or 1800)
+SAMPLE_DIR = PROJECT_DIR / "samples"
+
+
+def session_route_files(trip: str) -> dict[str, Path]:
+    return {
+        "nodes": SAMPLE_DIR / "route" / "nodes.dat",
+        "links": SAMPLE_DIR / "route" / "links.dat",
+        "trains": SAMPLE_DIR / "route" / f"trains_{trip}.dat",
+        "geo": SAMPLE_DIR / "nodes_lonlat.csv",
+    }
 
 
 # ── Policy ──────────────────────────────────────────────────────────────────
@@ -118,9 +130,21 @@ def run_config(checkpoint_path: Path) -> dict:
 
 
 # ── Session ─────────────────────────────────────────────────────────────────
+def downsample(points: list, n: int) -> list:
+    """At most about n points, evenly spaced, always keeping the last one."""
+    if len(points) <= n:
+        return list(points)
+    k = math.ceil(len(points) / n)
+    out = points[::k]
+    if out[-1] is not points[-1]:
+        out.append(points[-1])
+    return out
+
+
 @dataclass
 class Session:
     id: str
+    label: str
     trip: str
     checkpoint: Path
     directory: Path
@@ -130,10 +154,17 @@ class Session:
     rl_sim: Simulator
     driver_sim: Simulator
     started_monotonic: float = field(default_factory=time.monotonic)
+    created_at: float = field(default_factory=time.time)
+    last_seen: float = field(default_factory=time.time)
     sim_time_s: int = 0
     prev_target: float | None = None
     last_distance_m: float | None = None
     predictions: int = 0
+    # latest /predict: real speed, recommendation, position (for GET /sessions)
+    latest: dict | None = None
+    # [t, energy consumed so far (kWh)] for every simulated second of each simulator
+    rl_energy: list = field(default_factory=list)
+    driver_energy: list = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def close(self):
@@ -147,6 +178,7 @@ class Session:
         r = self.normalizer.route
         return {
             "session_id": self.id,
+            "label": self.label,
             "trip": self.trip,
             "checkpoint": str(self.checkpoint),
             "deadline_s": self.normalizer.deadline_s,
@@ -168,6 +200,39 @@ class Session:
             "predictions": self.predictions,
         }
 
+    def _sim_summary(self, sim: Simulator) -> dict:
+        st = sim.state or {}
+        pos = float(st.get("position_m", 0.0))
+        return {
+            "position_m": pos,
+            "speed_mps": float(st.get("speed_mps", 0.0)),
+            "energy_kwh": float(st.get("energy_consumed_kwh_cum", sim.consumed_cum_kwh)),
+            "lonlat": self.geo.lonlat_at(pos) if sim.state else None,
+            "arrived": sim.finished,
+        }
+
+    def summary(self, points: int = HISTORY_POINTS) -> dict:
+        """What the dashboard shows: latest speeds, recommendation, energies, positions."""
+        now = time.time()
+        return {
+            "session_id": self.id,
+            "label": self.label,
+            "trip": self.trip,
+            "created_at": self.created_at,
+            "last_seen_s": round(now - self.last_seen, 1),
+            "predictions": self.predictions,
+            "sim_time_s": self.sim_time_s,
+            "deadline_s": self.normalizer.deadline_s,
+            "route_length_m": self.normalizer.route.length_m,
+            "current": self.latest,
+            "rl": self._sim_summary(self.rl_sim),
+            "driver": self._sim_summary(self.driver_sim),
+            "energy_history": {
+                "rl": downsample(self.rl_energy, points),
+                "driver": downsample(self.driver_energy, points),
+            },
+        }
+
 
 def _read_upload(upload: UploadFile) -> str:
     try:
@@ -176,9 +241,9 @@ def _read_upload(upload: UploadFile) -> str:
         raise HTTPException(400, f"{upload.filename}: not a text file") from None
 
 
-def _read_session_route_files() -> tuple[str, str, str, str]:
+def _read_session_route_files(files: dict[str, Path]) -> tuple[str, str, str, str]:
     texts: list[str] = []
-    for name, path in SESSION_ROUTE_FILES.items():
+    for name, path in files.items():
         try:
             texts.append(path.read_text(encoding="utf-8-sig"))
         except FileNotFoundError:
@@ -201,13 +266,17 @@ def build_route(nodes_text: str, links_text: str, trains_text: str,
     return route, geo
 
 
+_actors_lock = threading.Lock()
+
+
 def create_session(nodes_text: str, links_text: str, trains_text: str, geo_text: str,
-                   trip: str, deadline_s: int | None, actors: dict) -> Session:
+                   trip: str, deadline_s: int | None, actors: dict, label: str = "") -> Session:
     route, geo = build_route(nodes_text, links_text, trains_text, geo_text)
 
     checkpoint = CHECKPOINTS[trip]
-    if checkpoint not in actors:
-        actors[checkpoint] = load_actor(checkpoint)
+    with _actors_lock:  # the policy is loaded once and shared by all sessions of that trip
+        if checkpoint not in actors:
+            actors[checkpoint] = load_actor(checkpoint)
     if deadline_s is None:
         deadline_s = run_config(checkpoint).get("deadline_s")
     if not deadline_s:
@@ -216,6 +285,7 @@ def create_session(nodes_text: str, links_text: str, trains_text: str, geo_text:
     sid = uuid.uuid4().hex[:12]
     directory = SESSIONS_DIR / sid
     directory.mkdir(parents=True)
+    label = label.strip() or f"Train {sid[:4]}"
     files = {"nodes": nodes_text, "links": links_text, "trains": trains_text, "geo": geo_text}
     paths = {}
     for name, text in files.items():
@@ -234,11 +304,14 @@ def create_session(nodes_text: str, links_text: str, trains_text: str, geo_text:
         shutil.rmtree(directory, ignore_errors=True)
         raise HTTPException(500, f"Simulator failed to start: {exc}") from None
 
-    return Session(
-        id=sid, trip=trip, checkpoint=checkpoint, directory=directory,
+    s = Session(
+        id=sid, label=label, trip=trip, checkpoint=checkpoint, directory=directory,
         normalizer=normalizer, geo=geo, actor=actors[checkpoint],
         rl_sim=rl_sim, driver_sim=driver_sim, sim_time_s=1,
     )
+    s.rl_energy.append([1, rl_sim.consumed_cum_kwh])
+    s.driver_energy.append([1, driver_sim.consumed_cum_kwh])
+    return s
 
 
 # ── App ─────────────────────────────────────────────────────────────────────
@@ -248,12 +321,40 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(f"NeTrainSim binary not found: {SIMULATOR_BIN} (set NETRAINSIM_BIN)")
     app.state.db = Database(DATABASE_PATH)
     app.state.actors = {CHECKPOINTS["forward"]: load_actor(CHECKPOINTS["forward"])}
-    app.state.session = None
-    app.state.session_lock = threading.Lock()
+    app.state.sessions = {}  # id -> Session
+    app.state.sessions_lock = threading.Lock()
+    stop_reaper = threading.Event()
+    if SESSION_IDLE_TIMEOUT_S > 0:
+        threading.Thread(target=_reap_idle_sessions, args=(app, stop_reaper), daemon=True).start()
     yield
-    if app.state.session is not None:
-        app.state.session.close()
+    stop_reaper.set()
+    with app.state.sessions_lock:
+        sessions = list(app.state.sessions.values())
+        app.state.sessions.clear()
+    for s in sessions:
+        with s.lock:
+            s.close()
     app.state.db.close()
+
+
+def _remove_session(app: FastAPI, s: Session) -> bool:
+    """Take a session out of the registry and stop its simulators."""
+    with app.state.sessions_lock:
+        if app.state.sessions.get(s.id) is not s:
+            return False
+        del app.state.sessions[s.id]
+    with s.lock:
+        s.close()
+    return True
+
+
+def _reap_idle_sessions(app: FastAPI, stop: threading.Event) -> None:
+    while not stop.wait(30):
+        cutoff = time.time() - SESSION_IDLE_TIMEOUT_S
+        with app.state.sessions_lock:
+            idle = [s for s in app.state.sessions.values() if s.last_seen < cutoff]
+        for s in idle:
+            _remove_session(app, s)
 
 
 app = FastAPI(
@@ -279,18 +380,32 @@ ROUTE_FILES_DOC = {
 
 
 def _session(request: Request, session_id: str | None = None) -> Session:
-    s: Session | None = request.app.state.session
+    """The session with this id. Without an id, the only running session, if there is one."""
+    sessions: dict[str, Session] = request.app.state.sessions
+    if session_id is None:
+        if len(sessions) == 1:
+            return next(iter(sessions.values()))
+        if not sessions:
+            raise HTTPException(409, "No session: POST /session first")
+        raise HTTPException(400, f"session_id is required: {len(sessions)} sessions are running")
+    s = sessions.get(session_id)
     if s is None:
-        raise HTTPException(409, "No session: POST /session with the route files first")
-    if session_id is not None and session_id != s.id:
-        raise HTTPException(409, f"Session {session_id} is not the active session ({s.id})")
+        raise HTTPException(409, f"Session {session_id} is not running (stopped, idle too long, or the server restarted)")
     return s
+
+
+def _check_live(request: Request, s: Session) -> None:
+    """Call with s.lock held: the session may have been stopped while we waited for it."""
+    if request.app.state.sessions.get(s.id) is not s:
+        raise HTTPException(409, f"Session {s.id} was stopped")
+    s.last_seen = time.time()
 
 
 @app.get("/health")
 def health(request: Request) -> dict:
-    s = request.app.state.session
-    return {"status": "ok", "session_id": s.id if s else None}
+    ids = list(request.app.state.sessions)
+    return {"status": "ok", "sessions": len(ids), "session_ids": ids,
+            "session_id": ids[0] if len(ids) == 1 else None}
 
 
 @app.post("/session")
@@ -298,26 +413,30 @@ def start_session(
     request: Request,
     trip: Literal["forward", "return"] = Form("forward", description="Which policy checkpoint to use"),
     deadline_s: int | None = Form(None, description="Trip deadline in s; default from the checkpoint's run_config.json"),
+    label: str = Form("", max_length=60, description="Name shown on the dashboard, e.g. the train number"),
 ) -> dict:
-    """Set up the normalizer from the route files and start both simulators.
-    Replaces any running session."""
-    texts = _read_session_route_files()
-    with request.app.state.session_lock:
-        old = request.app.state.session
-        request.app.state.session = None
-        if old is not None:
-            with old.lock:
-                old.close()
-        s = create_session(*texts, trip, deadline_s, request.app.state.actors)
-        request.app.state.db.add_session(
-            id=s.id, trip=s.trip, checkpoint=str(s.checkpoint),
-            deadline_s=s.normalizer.deadline_s, route_length_m=s.normalizer.route.length_m,
-            nodes_file=str(SESSION_ROUTE_FILES["nodes"]),
-            links_file=str(SESSION_ROUTE_FILES["links"]),
-            trains_file=str(SESSION_ROUTE_FILES["trains"]),
-            geo_file=str(SESSION_ROUTE_FILES["geo"]),
-        )
-        request.app.state.session = s
+    """Start a new session: its own normalizer and its own two simulators.
+    Other running sessions are left alone; pass the returned session_id to /predict."""
+    if len(request.app.state.sessions) >= MAX_SESSIONS:
+        raise HTTPException(429, f"{MAX_SESSIONS} sessions are already running (MAX_SESSIONS); stop one first")
+    files = session_route_files(trip)
+    texts = _read_session_route_files(files)
+    # slow (pace trip + two simulators): done outside the registry lock, so other
+    # sessions keep working while this one starts
+    s = create_session(*texts, trip, deadline_s, request.app.state.actors, label)
+    with request.app.state.sessions_lock:
+        full = len(request.app.state.sessions) >= MAX_SESSIONS
+        if not full:
+            request.app.state.sessions[s.id] = s
+    if full:
+        s.close()
+        raise HTTPException(429, f"{MAX_SESSIONS} sessions are already running (MAX_SESSIONS); stop one first")
+    request.app.state.db.add_session(
+        id=s.id, trip=s.trip, checkpoint=str(s.checkpoint),
+        deadline_s=s.normalizer.deadline_s, route_length_m=s.normalizer.route.length_m,
+        nodes_file=str(files["nodes"]), links_file=str(files["links"]),
+        trains_file=str(files["trains"]), geo_file=str(files["geo"]),
+    )
     return {**s.info(), "route": s.geo.geometry(s.normalizer.route),
             "rl_sim_state": s.rl_sim.state, "driver_sim_state": s.driver_sim.state}
 
@@ -336,24 +455,34 @@ def preview_route(
 
 
 @app.get("/session/route")
-def session_route(request: Request) -> dict:
-    s = _session(request)
+def session_route(request: Request, session_id: str | None = None) -> dict:
+    s = _session(request, session_id)
     return s.geo.geometry(s.normalizer.route)
 
 
 @app.get("/session")
-def get_session(request: Request) -> dict:
-    return _session(request).info()
+def get_session(request: Request, session_id: str | None = None) -> dict:
+    return _session(request, session_id).info()
 
 
 @app.delete("/session")
-def stop_session(request: Request) -> dict:
-    with request.app.state.session_lock:
-        s = _session(request)
-        with s.lock:
-            s.close()
-        request.app.state.session = None
+def stop_session(request: Request, session_id: str | None = None) -> dict:
+    s = _session(request, session_id)
+    if not _remove_session(request.app, s):
+        raise HTTPException(409, f"Session {s.id} was already stopped")
     return {"stopped": s.id}
+
+
+@app.get("/sessions")
+def list_sessions(request: Request, points: int = HISTORY_POINTS) -> list[dict]:
+    """Every running session, oldest first: the latest real and recommended speed,
+    position, energy of both simulators and the energy history (downsampled to
+    about `points` points per simulator)."""
+    with request.app.state.sessions_lock:
+        sessions = list(request.app.state.sessions.values())
+    points = min(max(points, 2), 5000)
+    # no session lock: a summary may be one step behind a /predict running right now
+    return [s.summary(points) for s in sorted(sessions, key=lambda s: s.created_at)]
 
 
 class PredictRequest(BaseModel):
@@ -367,7 +496,8 @@ class PredictRequest(BaseModel):
         description="Seconds since departure. The simulators are advanced to this time. "
                     "Default: wall-clock time since POST /session.",
     )
-    session_id: str | None = Field(None, description="Optional check that this is the active session")
+    session_id: str | None = Field(
+        None, description="The session from POST /session. May be left out only while a single session runs")
     stochastic: bool = Field(False, description="Sample the policy instead of taking its mean")
 
 
@@ -421,8 +551,7 @@ class PredictResponse(BaseModel):
 def predict(payload: PredictRequest, request: Request) -> PredictResponse:
     s = _session(request, payload.session_id)
     with s.lock:
-        if request.app.state.session is not s:
-            raise HTTPException(409, "Session was replaced")
+        _check_live(request, s)
         n = s.normalizer
         elapsed = (payload.time_s if payload.time_s is not None
                    else time.monotonic() - s.started_monotonic)
@@ -467,9 +596,11 @@ def predict(payload: PredictRequest, request: Request) -> PredictResponse:
                 step_together([s.rl_sim, s.driver_sim], [rl_step, driver_command])
                 s.sim_time_s += 1
                 if not was[0]:
-                    rl_steps.append(_step_record(s, s.rl_sim))
+                    rl_steps.append(rec := _step_record(s, s.rl_sim))
+                    s.rl_energy.append([rec["t"], rec["energy_kwh"]])
                 if not was[1]:
-                    driver_steps.append(_step_record(s, s.driver_sim))
+                    driver_steps.append(rec := _step_record(s, s.driver_sim))
+                    s.driver_energy.append([rec["t"], rec["energy_kwh"]])
         except SimulatorError as exc:
             raise HTTPException(500, str(exc)) from None
 
@@ -478,6 +609,14 @@ def predict(payload: PredictRequest, request: Request) -> PredictResponse:
         s.prev_target = target
         s.last_distance_m = distance
         s.predictions += 1
+        s.latest = {
+            "time_s": elapsed, "speed_mps": payload.speed_mps, "speed_limit_mps": limit,
+            "rl_output": a, "coast": target == 0.0,
+            "recommended_speed_mps": None if target == 0.0 else a * limit,
+            "distance_m": distance, "lonlat": s.geo.lonlat_at(distance),
+            "gps_lonlat": [payload.longitude, payload.latitude], "gps_offset_m": offset,
+            "updated_at": time.time(),
+        }
         pid = request.app.state.db.add_prediction(
             session_id=s.id, time_s=elapsed,
             speed_mps=payload.speed_mps, prev_speed_mps=payload.prev_speed_mps,
@@ -534,8 +673,7 @@ def finish(request: Request, session_id: str | None = None) -> FinishResponse:
     The driver simulator is left as it is."""
     s = _session(request, session_id)
     with s.lock:
-        if request.app.state.session is not s:
-            raise HTTPException(409, "Session was replaced")
+        _check_live(request, s)
         n, sim = s.normalizer, s.rl_sim
         limit_s = int(TIME_MAX * n.deadline_s)
         steps: list[dict] = []
@@ -558,7 +696,8 @@ def finish(request: Request, session_id: str | None = None) -> FinishResponse:
                 step_together([sim], [floor_command(sim, target, FLOOR_BAND_MPS)])
                 s.sim_time_s += 1
                 s.prev_target = target
-                steps.append(_step_record(s, sim))
+                steps.append(rec := _step_record(s, sim))
+                s.rl_energy.append([rec["t"], rec["energy_kwh"]])
         except SimulatorError as exc:
             raise HTTPException(500, str(exc)) from None
         st = sim.state or {}
@@ -588,6 +727,7 @@ def _sim_lonlat(s: Session, sim: Simulator) -> list[float] | None:
 
 @app.get("/predictions")
 def list_predictions(request: Request, session_id: str | None = None, limit: int = 100) -> list[dict]:
-    """Logged /predict calls, newest first (default: the active session)."""
+    """Logged /predict calls, newest first (default: the only running session).
+    Works for stopped sessions too, given their id."""
     sid = session_id or _session(request).id
     return request.app.state.db.predictions(sid, min(max(limit, 1), 10_000))

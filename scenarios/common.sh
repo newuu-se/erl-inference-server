@@ -29,8 +29,18 @@ require_server() {
     }
 }
 
-# start_session <trains file> [trip]: POST /session, prints the response
+# stop_all_sessions: the server runs several sessions at once; the scenarios test one
+# train at a time and leave out session_id, so they start from an empty server
+stop_all_sessions() {
+    local id
+    for id in $(curl -sf "$URL/health" | "$PYTHON" -c "import json,sys; print(*json.load(sys.stdin)['session_ids'])"); do
+        curl -sf -X DELETE "$URL/session?session_id=$id" >/dev/null || true
+    done
+}
+
+# start_session <trains file> [trip]: stops any running session, then POST /session, prints the response
 start_session() {
+    stop_all_sessions
     curl -sf -F "nodes_file=@$NODES" -F "links_file=@$LINKS" \
          -F "trains_file=@$1;filename=$(basename "$1")"  -F "geo_file=@$GEO" \
          -F "trip=${2:-forward}" "$URL/session"
