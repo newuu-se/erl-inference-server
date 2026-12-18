@@ -107,6 +107,6 @@ for name in ("rl", "driver"):
     s = p[name]["state"]
     print(f"{name:6s} sim: t={s['timestep']:.0f} s pos={s['position_m']:.0f} m "
           f"consumed={s['energy_consumed_kwh_cum']:.1f} kWh terminated={s['terminated']}")
-logged = client.get("/predictions", params={"limit": 10_000}).json()
+logged = client.get("/predictions", params={"limit": 10_000, "session_id": session["session_id"]}).json()
 print(f"logged rows for this session: {len(logged)} (expected {calls})")
 assert len(logged) == calls

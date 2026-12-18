@@ -36,6 +36,8 @@ Settings (`.env` or environment; relative paths are from `dockerize/`):
 | `DATABASE_PATH` | `data/inference.db` |
 | `SESSIONS_DIR` | `sessions` (uploaded files and simulator output, one folder per session) |
 | `CORS_ORIGINS` | `*` (comma-separated origins allowed to call the API from a browser) |
+| `MAX_SESSIONS` | `10` (sessions running at once; each runs two simulators) |
+| `SESSION_IDLE_TIMEOUT_S` | `1800` (stop a session after this long without a call; `0` = never) |
 
 The simulator build carries an absolute library path from the machine it was built on;
 the server sets `LD_LIBRARY_PATH` to the binary's folder, where `libNeTrainSimCore.so` is.
@@ -48,12 +50,29 @@ the server sets `LD_LIBRARY_PATH` to the binary's folder, where `libNeTrainSimCo
 |---|---|
 | `trip` | `forward` (default) or `return`: picks the checkpoint and its deadline |
 | `deadline_s` | optional; default `deadline_s` from the checkpoint's `run_config.json` (forward 7680, return 7560) |
+| `label` | optional name shown on the Sessions dashboard, e.g. the train number |
 
 Builds the normalizer from the built-in files in `samples/route/` and
 `samples/nodes_lonlat.csv`, measures the pace schedule (one full-speed
 simulator trip, as in training, about 3 s) and starts both simulators with `-I`.
-Replaces any running session. `GET /session` shows it, `DELETE /session` stops it.
-The response includes `route`, the same geometry as `POST /route`.
+The response includes `session_id` and `route`, the same geometry as `POST /route`.
+
+**Several sessions run at the same time**, one per train: each has its own normalizer,
+pace schedule and its own two simulator processes, and starting one leaves the others
+running. Pass `session_id` to `/predict`, `/session/finish`, `GET /session`,
+`GET /session/route`, `DELETE /session` and `/predictions`. It may be left out only while
+exactly one session runs (otherwise 400). A session that gets no call for
+`SESSION_IDLE_TIMEOUT_S` (default 30 min) is stopped; at most `MAX_SESSIONS` (default 10)
+run at once (429 beyond that). Each session costs two NeTrainSim processes.
+
+### `GET /sessions`
+
+Every running session, oldest first, for the dashboard: `label`, `trip`, `last_seen_s`,
+`current` (latest real speed, `recommended_speed_mps` = policy output × limit or `null`
+with `coast: true`, limit, distance, snapped `lonlat`; `null` before the first
+`/predict`), `rl` and `driver` (position, speed, `energy_kwh` consumed so far, `lonlat`,
+`arrived`) and `energy_history` (`{"rl": [[t, kWh], ...], "driver": [...]}`, downsampled to
+about `?points=300` points each).
 
 #### The lon/lat file (`geo_file`)
 
@@ -93,7 +112,7 @@ curl -F trip=forward http://localhost:8000/session
 | `dt_s` | seconds between the two speeds (default 1); acceleration = difference / `dt_s` |
 | `longitude`, `latitude` | current GPS position (WGS84 degrees) |
 | `time_s` | seconds since departure; default: wall-clock time since `POST /session` |
-| `session_id` | optional check that the call goes to the session you expect |
+| `session_id` | the session from `POST /session`; may be left out only while one session runs |
 | `stochastic` | sample the policy instead of taking its mean (default false) |
 
 What happens:
@@ -133,7 +152,8 @@ stops on arrival or at 2 × deadline and returns `arrived`, `sim_time_s` and `rl
 The driver simulator is not advanced. It is logged as a `predictions` row with
 `source = 'rl_finish'`.
 
-`GET /predictions?limit=100` returns the logged calls of the active session, newest first.
+`GET /predictions?session_id=...&limit=100` returns the logged calls of a session (running or
+stopped), newest first.
 
 ### Features
 
@@ -210,7 +230,14 @@ Override with `NODES`, `LINKS`, `TRAINS`, `TRAINS_RETURN`, `URL` or `PYTHON`, e.
 files (checked in the browser, then drawn as soon as `POST /route` accepts them), start a
 session, and feed positions from the device GPS or from a built-in test drive along the
 route. Every `/predict` response drives the map (real train, rl sim, driver sim), the
-speed and energy charts and the response log.
+speed and energy charts and the response log. Give each train a name there; several
+browsers (trains) can run sessions at once.
+
+The **Sessions** page (`#/sessiyalar`) polls `GET /sessions` every 2 s and shows every
+connected train: current vs recommended speed, RL vs real (driver sim) energy with a
+chart over trip time, and one map with all trains' current positions.
+`tests/multi_session.py URL N SECONDS --keep` starts N sessions at once and drives them
+concurrently, a quick way to fill the page.
 
 ### Run the server and the web app together (WSL)
 
