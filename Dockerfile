@@ -13,7 +13,7 @@ ARG NETRAINSIM_SUMS_SHA256=fb3209faf680dbf1c871f9ea85b261c74eea9cdd38c99a1b3b6d7
 # Route data: release of newuu-se/train-routes.
 ARG DATA_VERSION=v1.0.0
 ARG DATA_SHA256=1376bb21880c5348fadb4d264810efa07f2cddd6c61fb1f4da3c683460476ab6
-# Policies: release of newuu-se/ERL.
+# Policies: release of newuu-se/rail-energy-saving-rl-model.
 ARG MODELS_VERSION=policy-v1.0.0
 ARG MODELS_SHA256=167439757c8e6630a7ae735d0d3d7d7781395a4e2343570134f090d8ad6577c2
 
@@ -29,7 +29,7 @@ ADD https://github.com/newuu-se/UzRailSim-Interactive/releases/download/${NETRAI
 ADD --checksum=sha256:${DATA_SHA256} \
     https://github.com/newuu-se/train-routes/releases/download/${DATA_VERSION}/tash-khodji.tar.gz .
 ADD --checksum=sha256:${MODELS_SHA256} \
-    https://github.com/newuu-se/ERL/releases/download/${MODELS_VERSION}/erl-policies.tar.gz .
+    https://github.com/newuu-se/rail-energy-saving-rl-model/releases/download/${MODELS_VERSION}/erl-policies.tar.gz .
 # The simulator archive has no pinned checksum of its own: check it against the pinned SHA256SUMS
 RUN sha256sum --check --ignore-missing SHA256SUMS \
     && mkdir /out && for f in *.tar.gz; do tar -xzf "$f" -C /out; done
