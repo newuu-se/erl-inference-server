@@ -51,7 +51,7 @@ The API docs are then at http://localhost:8000/docs. The database is in `./data/
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -r requirements-dev.txt
+pip install -r requirements.txt
 pytest
 ```
 
