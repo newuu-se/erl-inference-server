@@ -39,3 +39,13 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 no_implicit_optional = true
 check_untyped_defs = true
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[tool.coverage.report]
+# CI fails below this (pytest --cov). Raise it as coverage grows; do not lower it.
+fail_under = 95
+show_missing = true
+skip_covered = true

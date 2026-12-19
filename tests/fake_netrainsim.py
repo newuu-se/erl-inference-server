@@ -4,7 +4,8 @@
 Same protocol: one JSON command per stdin line ({"target_frac": f} or
 {"coast": true}), one "NTS_JSON {...}" state line per simulated second. The train
 accelerates towards target x limit with a fixed limit and ends at the route length
-(the sum of the link lengths in the -l file).
+(the sum of the link lengths in the -l file). Like NeTrainSim, it also prints lines
+that are not states.
 """
 
 import json
@@ -49,6 +50,8 @@ def main() -> None:
             "notch_max": 8,
             "terminated": position >= length,
         }
+        # NeTrainSim also prints progress lines: the client must skip them
+        print(f"step {t} done")
         print("NTS_JSON " + json.dumps(state), flush=True)
 
 

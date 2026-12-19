@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -103,7 +104,7 @@ VALUES ('s1', 't1', 1.0, 1.0, 0.0, 69.0, 41.0, 0.0, 10.0, 20.0, '[0.5]', 0.3, 0.
 
 def test_a_first_release_database_gains_the_newer_columns(tmp_path):
     path = tmp_path / "old.db"
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         conn.executescript(FIRST_RELEASE_SCHEMA)
     d = Database(path)
     try:
@@ -120,8 +121,8 @@ def test_a_first_release_database_gains_the_newer_columns(tmp_path):
 def test_opening_a_database_twice_changes_nothing(tmp_path):
     path = tmp_path / "inference.db"
     Database(path).close()
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         before = conn.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall()
     Database(path).close()
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         assert conn.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall() == before

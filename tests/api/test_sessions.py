@@ -7,7 +7,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import VERSION
+from app.domain.normalizer import OBSERVATION_NAMES
 from app.main import create_app
+from app.services.session_service import SessionService
 from tests.conftest import DEADLINE_S, ROUTE_LENGTH_M, StubPolicyStore, gps, make_settings
 
 
@@ -147,12 +149,20 @@ def test_sessions_run_concurrently(client):
     ids = [r.json()["session_id"] for r in starts]
     assert len(set(ids)) == 3
 
+    times = range(10, 200, 10)
+
     def drive(sid):
-        return [predict(client, sid, distance=t * 8.0, time_s=t).status_code for t in range(10, 200, 10)]
+        return [predict(client, sid, distance=t * 8.0, time_s=t).status_code for t in times]
 
     with ThreadPoolExecutor(3) as pool:
         assert all(code == 200 for codes in pool.map(drive, ids) for code in codes)
     assert {s["session_id"] for s in client.get("/sessions").json()} == set(ids)
+    # every call was logged to its own session, and each session's simulators kept their own time
+    for sid in ids:
+        rows = client.get("/predictions", params={"session_id": sid}).json()
+        assert {r["session_id"] for r in rows} == {sid}
+        assert [r["time_s"] for r in rows] == [float(t) for t in reversed(times)]
+        assert client.get("/session", params={"session_id": sid}).json()["sim_time_s"] == times[-1]
 
 
 def test_idle_sessions_are_stopped(tmp_path, route_files, monkeypatch):
@@ -164,3 +174,114 @@ def test_idle_sessions_are_stopped(tmp_path, route_files, monkeypatch):
         while client.get("/health").json()["sessions"] and time.time() < deadline:
             time.sleep(0.05)
         assert client.get("/health").json()["sessions"] == 0
+
+
+# ── the policy's inputs ────────────────────────────────────────────────────
+def test_the_policy_gets_the_observation_the_response_reports(client, session_id, forward_policy):
+    p = predict(client, session_id, distance=300.0, time_s=20).json()
+    (obs,) = forward_policy.observations
+    assert list(p["observation"]) == list(OBSERVATION_NAMES)
+    assert list(p["observation"].values()) == pytest.approx(obs.tolist())
+
+
+def test_the_previous_target_is_fed_back_to_the_policy(client, session_id, forward_policy):
+    first = predict(client, session_id, time_s=10).json()["observation"]
+    second = predict(client, session_id, time_s=20).json()["observation"]
+    assert (first["prev_target"], first["prev_coast"]) == (0.0, 0.0)  # no previous call
+    assert (second["prev_target"], second["prev_coast"]) == pytest.approx((0.8, 0.0))
+
+
+def test_a_small_policy_output_coasts(client, session_id, forward_policy):
+    forward_policy.raw = -1.0  # a = 0: below the coast threshold
+    p = predict(client, session_id, time_s=10).json()
+    assert p["rl"]["effective_target"] == 0.0
+    assert p["rl"]["steps"][-1]["command"] is None  # null = coast
+    (s,) = client.get("/sessions").json()
+    assert s["current"]["coast"] is True
+    assert s["current"]["recommended_speed_mps"] is None
+    nxt = predict(client, session_id, time_s=20).json()["observation"]
+    assert (nxt["prev_target"], nxt["prev_coast"]) == (0.0, 1.0)
+
+
+def test_finish_asks_the_policy_once_per_simulated_second(client, session_id, forward_policy):
+    predict(client, session_id, time_s=30)
+    f = client.post("/session/finish").json()
+    assert len(forward_policy.observations) == 1 + f["sim_steps"]
+    assert [step["t"] for step in f["rl"]["steps"]] == list(range(31, f["sim_time_s"] + 1))
+
+
+# ── edge cases ─────────────────────────────────────────────────────────────
+def test_predict_without_time_s_uses_the_time_since_the_session_started(client, session_id):
+    body = {"speed_mps": 0.0, "prev_speed_mps": 0.0, **gps(0.0)}
+    p = client.post("/predict", json=body).json()
+    assert 0.0 <= p["time_s"] < 60.0
+    assert p["sim_time_s"] == max(1, int(p["time_s"]))
+
+
+def test_finish_twice_and_predict_after_finish(client, session_id):
+    predict(client, session_id, time_s=30)
+    first = client.post("/session/finish").json()
+    again = client.post("/session/finish").json()
+    assert again["arrived"] is True
+    assert again["sim_steps"] == 0
+    assert again["sim_time_s"] == first["sim_time_s"]
+    # the real train may still report: only the driver simulator moves on
+    p = predict(client, session_id, distance=2000.0, time_s=first["sim_time_s"] + 5).json()
+    assert p["rl"]["steps"] == []
+    assert len(p["driver"]["steps"]) == 5
+
+
+def test_list_limits_are_clamped(client, session_id):
+    for t in (5, 10, 15):
+        predict(client, session_id, time_s=t)
+    assert len(client.get("/predictions", params={"limit": 0}).json()) == 1
+    assert len(client.get("/predictions", params={"limit": 10**9}).json()) == 3
+    (s,) = client.get("/sessions", params={"points": 0}).json()
+    assert 1 <= len(s["energy_history"]["rl"]) <= 3
+
+
+def test_label_is_at_most_60_characters(client):
+    assert client.post("/session", data={"label": "x" * 61}).status_code == 422
+    assert client.post("/session", data={"label": "x" * 60}).json()["label"] == "x" * 60
+
+
+# ── failures ───────────────────────────────────────────────────────────────
+def test_the_app_does_not_start_without_the_simulator(tmp_path, route_files):
+    settings = make_settings(tmp_path, route_files, simulator_bin=tmp_path / "missing")
+    with (
+        pytest.raises(RuntimeError, match="NeTrainSim binary not found"),
+        TestClient(create_app(settings, policies=StubPolicyStore())),
+    ):
+        pass
+
+
+def test_a_simulator_that_fails_to_start_leaves_nothing_behind(tmp_path, route_files):
+    crashing = tmp_path / "crash.sh"
+    crashing.write_text("#!/bin/sh\nexit 3\n")
+    crashing.chmod(0o755)
+    settings = make_settings(tmp_path, route_files, simulator_bin=crashing)
+    with TestClient(create_app(settings, policies=StubPolicyStore())) as client:
+        r = client.post("/session")
+        assert r.status_code == 500
+        assert r.json()["detail"].startswith("Simulator failed to start")
+        assert client.get("/health").json()["sessions"] == 0
+    assert list(settings.sessions_dir.iterdir()) == []
+
+
+def test_deadline_is_required_without_run_config(client, settings):
+    (settings.checkpoints["forward"].parent / "run_config.json").unlink()
+    r = client.post("/session")
+    assert r.status_code == 400
+    assert "deadline_s is required" in r.json()["detail"]
+    assert client.post("/session", data={"deadline_s": 900}).status_code == 200
+
+
+def test_sessions_that_fill_up_while_starting_are_refused(client, monkeypatch):
+    # several sessions may pass the capacity check together, then fill the last slot
+    # while they start: the late ones must be refused and stopped
+    monkeypatch.setattr(SessionService, "_check_capacity", lambda self: None)
+    for _ in range(3):
+        assert client.post("/session").status_code == 200
+    r = client.post("/session")
+    assert r.status_code == 429
+    assert client.get("/health").json()["sessions"] == 3

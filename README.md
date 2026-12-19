@@ -87,7 +87,7 @@ pip install -r requirements-dev.txt
 ruff check .          # lint (add --fix to fix what it can)
 ruff format .         # format
 mypy                  # type check app/
-pytest
+pytest --cov          # tests, with coverage (CI fails below 95 %)
 ```
 
 The checks are set in [pyproject.toml](pyproject.toml), and every pull request runs them, the same as the tests.
