@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import threading
 import time
@@ -47,10 +48,8 @@ class Session:
 
     def close(self) -> None:
         for sim in (self.rl_sim, self.driver_sim):
-            try:
+            with contextlib.suppress(Exception):
                 sim.close()
-            except Exception:
-                pass
 
     # ── simulator records ──────────────────────────────────────────────────
     def sim_lonlat(self, sim: Simulator) -> list[float] | None:

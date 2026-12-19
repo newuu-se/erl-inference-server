@@ -79,13 +79,18 @@ A typical trip:
 
 ## Development
 
-### Tests
+### Tests and checks
 
 ```shell
 python -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
+ruff check .          # lint (add --fix to fix what it can)
+ruff format .         # format
+mypy                  # type check app/
 pytest
 ```
+
+The checks are set in [pyproject.toml](pyproject.toml), and every pull request runs them, the same as the tests.
 
 The tests use a small synthetic route, a stand-in for the simulator ([tests/fake_netrainsim.py](tests/fake_netrainsim.py)) and a stub model, so they run on Linux or macOS without Docker, the simulator or the trained model.
 
@@ -100,12 +105,12 @@ app/
   api/               HTTP endpoints, request and response schemas, errors → status codes
   services/          session use cases: start, predict, finish, stop, idle timeout
   domain/            route model, observation normalizer, GPS track, control rules (no I/O)
-  infrastructure/    simulator processes, SQLite, model checkpoints, route files
+  infrastructure/    simulator processes, SQLite (Peewee models), model checkpoints, route files
 tests/               pytest, mirroring app/
 ```
 
 ### Contributing
 
-1. Branch off `develop` and open a pull request into `develop`. The tests must pass before merging.
+1. Branch off `develop` and open a pull request into `develop`. The checks and tests must pass before merging.
 2. To release, open a pull request from `develop` into `main`, and bump [VERSION](VERSION) in it ([semver](https://semver.org): major for breaking API changes). The image is built for amd64 and arm64; the check fails if that version is already on Docker Hub.
 3. Each merge into `main` pushes `qobiljon/uzrail-driver-advisory-api` to Docker Hub, tagged with the version and `latest`.

@@ -23,8 +23,7 @@ def route_length(argv: list[str]) -> float:
 def main() -> None:
     length = route_length(sys.argv)
     position = speed = consumed = regenerated = 0.0
-    t = 0
-    for line in sys.stdin:
+    for t, line in enumerate(sys.stdin, start=1):
         command = json.loads(line)
         previous = speed
         if command.get("coast"):
@@ -38,7 +37,6 @@ def main() -> None:
                 speed = max(target, speed - 0.8)
                 regenerated += 0.05
         position = min(length, position + speed)
-        t += 1
         state = {
             "time_s": t, "position_m": position, "speed_mps": speed,
             "acceleration_mps2": speed - previous, "speed_limit_mps": LIMIT_MPS,

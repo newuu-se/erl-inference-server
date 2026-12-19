@@ -9,6 +9,7 @@ LENGTH_TOLERANCE_M of the route length.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -32,10 +33,10 @@ def ellipsoid_segment_lengths(lonlat: np.ndarray) -> np.ndarray:
 class GeoTrack:
     """A lon/lat polyline mapped onto a route's distances."""
 
-    def __init__(self, ids: list[int | None], lonlat: np.ndarray, route: Route) -> None:
+    def __init__(self, ids: Sequence[int | None], lonlat: np.ndarray, route: Route) -> None:
         # drop repeated points (zero-length segments)
         keep = np.concatenate([[True], (np.abs(np.diff(lonlat, axis=0)) > 1e-12).any(axis=1)])
-        lonlat, ids = lonlat[keep], [i for i, k in zip(ids, keep) if k]
+        lonlat, ids = lonlat[keep], [i for i, k in zip(ids, keep, strict=True) if k]
         self.lonlat = lonlat
         self.lat0 = math.radians(float(lonlat[:, 1].mean()))
         self.xy = self._to_xy(lonlat)
@@ -144,8 +145,8 @@ class GeoTrack:
         ]
         profile = [
             {"start_m": round(float(route.cum[i]), 1), "end_m": round(float(route.cum[i + 1]), 1),
-             "speed_limit_mps": l.speed_limit_mps, "grade_perc": round(float(route.path_grades[i]), 4)}
-            for i, l in enumerate(route.path_links)
+             "speed_limit_mps": link.speed_limit_mps, "grade_perc": round(float(route.path_grades[i]), 4)}
+            for i, link in enumerate(route.path_links)
         ]
         return {
             "route_length_m": route.length_m,

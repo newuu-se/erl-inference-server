@@ -32,7 +32,7 @@ def test_zero_target_coasts():
     assert floor_command(sim(), 0.0) == {"coast": True}
 
 
-@pytest.mark.parametrize("speed, limit, ratio, frac", [
+@pytest.mark.parametrize(("speed", "limit", "ratio", "frac"), [
     (10.0, 20.0, 0.5, 0.5),
     (24.0, 20.0, 1.2, 1.0),     # over the limit: ratio reported, command clipped
     (0.0, 20.0, 0.0, 0.001),    # standstill: the simulator rejects 0

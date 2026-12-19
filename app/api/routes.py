@@ -32,7 +32,9 @@ def health(service: Service) -> dict:
 def start_session(
     service: Service,
     trip: Literal["forward", "return"] = Form("forward", description="Which policy checkpoint to use"),
-    deadline_s: int | None = Form(None, description="Trip deadline in s; default from the checkpoint's run_config.json"),
+    deadline_s: int | None = Form(
+        None, description="Trip deadline in s; default from the checkpoint's run_config.json"
+    ),
     label: str = Form("", max_length=60, description="Name shown on the dashboard, e.g. the train number"),
 ) -> dict:
     """Start a new session: its own normalizer and its own two simulators.

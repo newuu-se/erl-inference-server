@@ -1,0 +1,4 @@
+# Development tools on top of the app's requirements: pip install -r requirements-dev.txt
+-r requirements.txt
+mypy>=1.13
+ruff>=0.8

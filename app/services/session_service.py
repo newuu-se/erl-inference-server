@@ -214,7 +214,7 @@ class SessionService:
             rl_command = floor_command(s.rl_sim, target)
             ratio, drv_command = driver_command(speed_mps, limit)
 
-            steps = min(max(0, int(math.floor(elapsed)) - s.sim_time_s), MAX_ADVANCE_S)
+            steps = min(max(0, math.floor(elapsed) - s.sim_time_s), MAX_ADVANCE_S)
             rl_steps, driver_steps = self._advance(s, steps, target, drv_command)
             if steps and s.rl_sim.last_command is not None:
                 rl_command = s.rl_sim.last_command  # the command of the last simulated second
@@ -245,7 +245,7 @@ class SessionService:
                 "sim_time_s": s.sim_time_s, "sim_steps": steps,
                 "distance_m": distance, "gps_offset_m": offset, "lonlat": s.geo.lonlat_at(distance),
                 "speed_limit_mps": limit, "acceleration_mps2": acceleration,
-                "observation": dict(zip(OBSERVATION_NAMES, obs.tolist())),
+                "observation": dict(zip(OBSERVATION_NAMES, obs.tolist(), strict=True)),
                 "rl": {
                     "output": a, "raw_action": raw, "effective_target": target,
                     "command": rl_command, "state": s.rl_sim.state,

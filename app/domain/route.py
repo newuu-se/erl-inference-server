@@ -10,6 +10,7 @@ import heapq
 import math
 from bisect import bisect_right
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import numpy as np
 
@@ -136,10 +137,10 @@ class Route:
     def __post_init__(self):
         self._build_path()
         # normalization scales come from the whole links file, as in training
-        self.max_speed_limit_mps = max(l.speed_limit_mps for l in self.links)
-        self.max_abs_grade_perc = max(max(abs(l.grade_perc) for l in self.links), 1e-8)
-        self._limits = np.array([l.speed_limit_mps for l in self.path_links])
-        self._curv = np.array([l.curvature for l in self.path_links])
+        self.max_speed_limit_mps = max(link.speed_limit_mps for link in self.links)
+        self.max_abs_grade_perc = max(1e-8, *(abs(link.grade_perc) for link in self.links))
+        self._limits = np.array([link.speed_limit_mps for link in self.path_links])
+        self._curv = np.array([link.curvature for link in self.path_links])
         terminal_idx = [
             i for i, n in enumerate(self.path_nodes) if i > 0 and self.nodes[n].is_terminal
         ]
@@ -161,7 +162,7 @@ class Route:
                 raise ValueError(f"train path node {n} is not on any link")
         nodes = [waypoints[0]]
         links: list[Link] = []
-        for a, b in zip(waypoints, waypoints[1:]):
+        for a, b in pairwise(waypoints):
             seg_nodes, seg_links = _shortest_path(adjacency, a, b)
             nodes += seg_nodes[1:]
             links += seg_links
@@ -171,11 +172,11 @@ class Route:
         self.path_links = links
         self.path_grades = np.array(
             [
-                l.grade_perc if l.from_node == nodes[i] else -l.grade_perc
-                for i, l in enumerate(links)
+                link.grade_perc if link.from_node == nodes[i] else -link.grade_perc
+                for i, link in enumerate(links)
             ]
         )
-        self.cum = np.concatenate([[0.0], np.cumsum([l.length_m for l in links])])
+        self.cum = np.concatenate([[0.0], np.cumsum([link.length_m for link in links])])
         self.length_m = float(self.cum[-1])
 
     # ── lookups ───────────────────────────────────────────────────────────

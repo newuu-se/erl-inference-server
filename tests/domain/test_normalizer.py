@@ -24,7 +24,7 @@ def observe(normalizer, **overrides):
     values = dict(speed_mps=10.0, acceleration_mps2=0.5, distance_m=1000.0, step_s=120.0,
                   step_energy_kwh=0.3, notch=4, notch_max=8, prev_target=None)
     obs, _ = normalizer.observation(**{**values, **overrides})
-    return dict(zip(OBSERVATION_NAMES, obs))
+    return dict(zip(OBSERVATION_NAMES, obs, strict=True))
 
 
 def test_pace_schedule_stretches_the_full_speed_trip_to_the_deadline():
@@ -37,7 +37,8 @@ def test_observation_has_19_features_within_bounds(normalizer):
         speed_mps=50.0, acceleration_mps2=-9.0, distance_m=1000.0, step_s=10_000.0,
         step_energy_kwh=9.0, notch=8, notch_max=8, prev_target=0.7)
     assert obs.shape == (OBSERVATION_SIZE,) == (19,)
-    assert (obs >= OBS_LOW).all() and (obs <= OBS_HIGH).all()
+    assert (obs >= OBS_LOW).all()
+    assert (obs <= OBS_HIGH).all()
     assert features["speed_limit_mps"] == 20.0
 
 
@@ -57,7 +58,7 @@ def test_behind_frac_measures_lag_against_the_schedule(normalizer, route):
     assert observe(normalizer, step_s=120.0, distance_m=2000.0)["behind_frac"] == 0.0
 
 
-@pytest.mark.parametrize("prev_target, expected", [(None, (0.0, 0.0)), (0.0, (0.0, 1.0)), (0.6, (0.6, 0.0))])
+@pytest.mark.parametrize(("prev_target", "expected"), [(None, (0.0, 0.0)), (0.0, (0.0, 1.0)), (0.6, (0.6, 0.0))])
 def test_previous_target_and_coast_flag(normalizer, prev_target, expected):
     o = observe(normalizer, prev_target=prev_target)
     assert (o["prev_target"], o["prev_coast"]) == pytest.approx(expected)

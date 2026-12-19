@@ -65,3 +65,10 @@ def test_a_simulator_that_exits_raises(tmp_path, files):
             s.step({"coast": True})
     finally:
         s.close()
+
+
+def test_a_closed_simulator_raises(sim):
+    sim.close()
+    with pytest.raises(SimulatorError, match="closed"):
+        sim.step({"coast": True})
+    sim.close()  # closing twice is harmless
