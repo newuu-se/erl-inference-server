@@ -1,31 +1,20 @@
-# uzrail-driver-advisory-api
+# UzRail Driver Advisory API
 
-An HTTP API that suggests energy-saving target speeds to a train driver in real time. The train
-app sends the train's GPS position and speed; the API answers with the speed the trained
-reinforcement learning (RL) model recommends, and with the energy the trip would use when
-driven by the model next to the energy the real driver is using.
+An HTTP API that suggests energy-saving target speeds to a train driver in real time. The train app sends the train's GPS position and speed; the API answers with the speed the trained reinforcement learning (RL) model recommends, and with the energy the trip would use when driven by the model next to the energy the real driver is using.
 
 > [!NOTE]
-> The API serves one route for now: Tashkent (Южный вокзал) – Khodjikent, 74.9 km, in both
-> directions. The model is trained in
-> [newuu-se/uzrail-energy-saving-rl-model](https://github.com/newuu-se/uzrail-energy-saving-rl-model).
+> The API serves one route for now: Tashkent (Южный вокзал) – Khodjikent, 74.9 km, in both directions. The model is trained in [newuu-se/uzrail-energy-saving-rl-model](https://github.com/newuu-se/uzrail-energy-saving-rl-model).
 
 ## How it works
 
-A trip is a **session**. Each session runs two copies of the
-[UzRail Interactive Simulator](https://github.com/newuu-se/uzrail-interactive-simulator) train simulator
-alongside the real train:
+A trip is a **session**. Each session runs two copies of the [UzRail Interactive Simulator](https://github.com/newuu-se/uzrail-interactive-simulator) alongside the real train:
 
-- **rl** follows the model: every call, the model sets a target speed as a share of the
-  speed limit, or coasting.
+- **rl** follows the model: every call, the model sets a target speed as a share of the speed limit, or coasting.
 - **driver** follows the real driver: every call, it is set to the real train's speed.
 
-Both start together and are advanced to the real train's time, so their energy use can be
-compared at any point of the trip. When the real train arrives, the rl simulator finishes
-the route on its own. Every call is logged to SQLite.
+Both start together and are advanced to the real train's time, so their energy use can be compared at any point of the trip. When the real train arrives, the rl simulator finishes the route on its own. Every call is logged to SQLite.
 
-The image contains everything the API needs, each from a pinned release (versions at the
-top of the [Dockerfile](Dockerfile)):
+The image contains everything the API needs, each from a pinned release (versions at the top of the [Dockerfile](Dockerfile)):
 
 | What | From |
 |---|---|
@@ -41,8 +30,7 @@ top of the [Dockerfile](Dockerfile)):
 docker run -d -p 8000:8000 -v advisory-data:/app/data qobiljon/uzrail-driver-advisory-api:1.0.0
 ```
 
-The tag `1.0.0` never changes; `1.0` and `1` follow the newest matching release, and
-`latest` is the newest release. `GET /health` reports the running version.
+The tag `1.0.0` never changes; `1.0` and `1` follow the newest matching release, and `latest` is the newest release. `GET /health` reports the running version.
 
 ### From this repository
 
@@ -50,8 +38,7 @@ The tag `1.0.0` never changes; `1.0` and `1` follow the newest matching release,
 docker compose up -d --build
 ```
 
-The interactive API docs are at http://localhost:8000/docs. The database and the simulator
-output are kept in the Docker volume. To copy the database out:
+The interactive API docs are at http://localhost:8000/docs. The database and the simulator output are kept in the Docker volume. To copy the database out:
 
 ```shell
 docker compose cp api:/app/data/inference.db .
@@ -73,8 +60,7 @@ Environment variables, all optional:
 
 A typical trip:
 
-1. `POST /session` with `trip` (`forward` or `return`) starts the session and returns its
-   `session_id` and the route geometry.
+1. `POST /session` with `trip` (`forward` or `return`) starts the session and returns its `session_id` and the route geometry.
 2. `POST /predict` as the train moves, with its speed, GPS position and `session_id`.
 3. `POST /session/finish` when the train arrives.
 
@@ -88,8 +74,7 @@ A typical trip:
 | `GET /predictions` | Logged calls of a session, newest first. |
 | `GET /health` | Status, version and running sessions. |
 
-`session_id` may be left out while only one session is running. The full request and
-response fields are in the API docs at `/docs`.
+`session_id` may be left out while only one session is running. The full request and response fields are in the API docs at `/docs`.
 
 ## Development
 
@@ -101,9 +86,7 @@ pip install -r requirements.txt
 pytest
 ```
 
-The tests use a small synthetic route, a stand-in for the simulator
-([tests/fake_netrainsim.py](tests/fake_netrainsim.py)) and a stub model, so they run on
-Linux or macOS without Docker, the simulator or the trained model.
+The tests use a small synthetic route, a stand-in for the simulator ([tests/fake_netrainsim.py](tests/fake_netrainsim.py)) and a stub model, so they run on Linux or macOS without Docker, the simulator or the trained model.
 
 ### Code layout
 
@@ -122,10 +105,6 @@ tests/               pytest, mirroring app/
 
 ### Contributing
 
-1. Branch off `develop` and open a pull request into `develop`. The tests must pass
-   before merging.
-2. To release, open a pull request from `develop` into `main`, and bump [VERSION](VERSION)
-   in it ([semver](https://semver.org): major for breaking API changes). The image is
-   built for amd64 and arm64; the check fails if that version is already on Docker Hub.
-3. Each merge into `main` pushes `qobiljon/uzrail-driver-advisory-api` to Docker Hub, tagged with
-   the version and `latest`.
+1. Branch off `develop` and open a pull request into `develop`. The tests must pass before merging.
+2. To release, open a pull request from `develop` into `main`, and bump [VERSION](VERSION) in it ([semver](https://semver.org): major for breaking API changes). The image is built for amd64 and arm64; the check fails if that version is already on Docker Hub.
+3. Each merge into `main` pushes `qobiljon/uzrail-driver-advisory-api` to Docker Hub, tagged with the version and `latest`.
