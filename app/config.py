@@ -41,7 +41,7 @@ class Settings:
         route_dir = _path("ROUTE_DIR", "/opt/erl/route")
         return cls(
             checkpoints={trip: models_dir / trip / "policy.pth" for trip in TRIPS},
-            simulator_bin=_path("NETRAINSIM_BIN", "/opt/netrainsim/NeTrainSim"),
+            simulator_bin=_path("NETRAINSIM_BIN", "/opt/netrainsim/bin/NeTrainSim"),
             database_path=_path("DATABASE_PATH", "data/inference.db"),
             sessions_dir=_path("SESSIONS_DIR", "data/sessions"),
             route_dir=route_dir,

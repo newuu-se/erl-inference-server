@@ -8,7 +8,7 @@ shadows the real train with two NeTrainSim simulations:
 
 Every call is logged to SQLite. The image contains:
 
-- the simulator, compiled from [newuu-se/NeTrainSim](https://github.com/newuu-se/NeTrainSim),
+- the NeTrainSim simulator, from a [newuu-se/UzRailSim-Interactive](https://github.com/newuu-se/UzRailSim-Interactive) release,
 - the Tashkent–Khodjikent route, from a [newuu-se/train-routes](https://github.com/newuu-se/train-routes) release,
 - the forward and return policies, from a [newuu-se/ERL](https://github.com/newuu-se/ERL) release.
 

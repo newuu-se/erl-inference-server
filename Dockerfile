@@ -1,57 +1,53 @@
 # syntax=docker/dockerfile:1
 # ERL inference server: the NeTrainSim simulator, the trained policies, the route
-# data and the API in one image. Builds natively for linux/amd64 and linux/arm64.
+# data and the API in one image, for linux/amd64 and linux/arm64.
 #
 #   docker build -t newuu/erl-inference-server .
 #   docker run -d -p 8000:8000 -v erl-data:/app/data newuu/erl-inference-server
 
 # ── Versions ────────────────────────────────────────────────────────────────
-# NeTrainSim: a commit (or tag) of newuu-se/NeTrainSim with interactive mode (-I).
-# This one is the head of the interactive-mode-speed branch on 2026-12-14.
-ARG NETRAINSIM_REF=1ff5da8124cbfc637b602871204e584c7f3342da
+# NeTrainSim console build: release of newuu-se/UzRailSim-Interactive.
+# The checksum is of its SHA256SUMS file, which covers the archive of every architecture.
+ARG NETRAINSIM_VERSION=v0.1.4-build.1
+ARG NETRAINSIM_SUMS_SHA256=fb3209faf680dbf1c871f9ea85b261c74eea9cdd38c99a1b3b6d79bfdad15fcb
 # Route data: release of newuu-se/train-routes.
 ARG DATA_VERSION=v1.0.0
-ARG DATA_SHA256=<ROUTE_SHA256>
+ARG DATA_SHA256=1376bb21880c5348fadb4d264810efa07f2cddd6c61fb1f4da3c683460476ab6
 # Policies: release of newuu-se/ERL.
 ARG MODELS_VERSION=policy-v1.0.0
-ARG MODELS_SHA256=<POLICIES_SHA256>
+ARG MODELS_SHA256=167439757c8e6630a7ae735d0d3d7d7781395a4e2343570134f090d8ad6577c2
 
-# ── 1. Simulator ────────────────────────────────────────────────────────────
-# Same Debian release as the runtime image, so the Qt libraries it links against match.
-FROM debian:bookworm-20261218-slim AS simulator
-RUN apt-get update && apt-get install -y --no-install-recommends cmake g++ make qt6-base-dev \
-    && rm -rf /var/lib/apt/lists/*
-ARG NETRAINSIM_REF
-# The source archive, not the git repo: the repo has a submodule entry without a URL,
-# which a git checkout fails on and the console build does not need.
-ADD https://github.com/newuu-se/NeTrainSim/archive/${NETRAINSIM_REF}.tar.gz /tmp/netrainsim.tar.gz
-RUN mkdir /src && tar -xzf /tmp/netrainsim.tar.gz -C /src --strip-components=1 \
-    && cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release \
-        -DBUILD_GUI=OFF -DBUILD_SERVER=OFF -DBUILD_INSTALLER=OFF \
-    && cmake --build /build --target NeTrainSimConsole -j"$(nproc)" \
-    # the server points LD_LIBRARY_PATH at the binary's folder, so the core library goes next to it
-    && mkdir /out && cp /build/src/NeTrainSimConsole/NeTrainSim /build/src/NeTrainSim/libNeTrainSimCore.so /out/
-
-# ── 2. Route data and policies ──────────────────────────────────────────────
-FROM debian:bookworm-20261218-slim AS assets
-ARG DATA_VERSION DATA_SHA256 MODELS_VERSION MODELS_SHA256
+# ── 1. Release assets ───────────────────────────────────────────────────────
+FROM debian:trixie-20261218-slim AS assets
+ARG NETRAINSIM_VERSION NETRAINSIM_SUMS_SHA256 DATA_VERSION DATA_SHA256 MODELS_VERSION MODELS_SHA256
+# Set by the builder to the platform being built: amd64 or arm64
+ARG TARGETARCH
+WORKDIR /tmp/assets
+ADD --checksum=sha256:${NETRAINSIM_SUMS_SHA256} \
+    https://github.com/newuu-se/UzRailSim-Interactive/releases/download/${NETRAINSIM_VERSION}/SHA256SUMS .
+ADD https://github.com/newuu-se/UzRailSim-Interactive/releases/download/${NETRAINSIM_VERSION}/netrainsim-linux-${TARGETARCH}.tar.gz .
 ADD --checksum=sha256:${DATA_SHA256} \
-    https://github.com/newuu-se/train-routes/releases/download/${DATA_VERSION}/tash-khodji.tar.gz /tmp/
+    https://github.com/newuu-se/train-routes/releases/download/${DATA_VERSION}/tash-khodji.tar.gz .
 ADD --checksum=sha256:${MODELS_SHA256} \
-    https://github.com/newuu-se/ERL/releases/download/${MODELS_VERSION}/erl-policies.tar.gz /tmp/
-RUN mkdir /out && tar -xzf /tmp/tash-khodji.tar.gz -C /out && tar -xzf /tmp/erl-policies.tar.gz -C /out
+    https://github.com/newuu-se/ERL/releases/download/${MODELS_VERSION}/erl-policies.tar.gz .
+# The simulator archive has no pinned checksum of its own: check it against the pinned SHA256SUMS
+RUN sha256sum --check --ignore-missing SHA256SUMS \
+    && mkdir /out && for f in *.tar.gz; do tar -xzf "$f" -C /out; done
 
-# ── 3. Runtime ──────────────────────────────────────────────────────────────
-FROM python:3.12.16-slim-bookworm
+# ── 2. Runtime ──────────────────────────────────────────────────────────────
+# Debian 13, the release the simulator is built for
+FROM python:3.12.16-slim-trixie
 # Qt runtime libraries the simulator links against
-RUN apt-get update && apt-get install -y --no-install-recommends libqt6core6 libqt6xml6 \
+RUN apt-get update && apt-get install -y --no-install-recommends libqt6core6t64 libqt6xml6 \
     && rm -rf /var/lib/apt/lists/*
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY --from=simulator /out /opt/netrainsim
+# bin/NeTrainSim finds lib/libNeTrainSimCore.so on its own (rpath $ORIGIN/../lib)
+COPY --from=assets /out/netrainsim/bin /opt/netrainsim/bin
+COPY --from=assets /out/netrainsim/lib /opt/netrainsim/lib
 COPY --from=assets /out/tash-khodji /opt/erl/route
 COPY --from=assets /out/policies /opt/erl/models
 COPY app app
