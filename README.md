@@ -6,16 +6,20 @@ shadows the real train with two NeTrainSim simulations:
 - **rl**: driven by the policy's target speed,
 - **driver**: driven by the real driver's speed.
 
-Every call is logged to SQLite. The image contains the simulator (compiled from
-[newuu-se/NeTrainSim](https://github.com/newuu-se/NeTrainSim)), both policy checkpoints
-(forward and return trip) and the Tashkent–Khodjikent route in `samples/`.
+Every call is logged to SQLite. The image contains:
+
+- the NeTrainSim simulator, from a [newuu-se/UzRailSim-Interactive](https://github.com/newuu-se/UzRailSim-Interactive) release,
+- the Tashkent–Khodjikent route, from a [newuu-se/train-routes](https://github.com/newuu-se/train-routes) release,
+- the forward and return policies, from a [newuu-se/ERL](https://github.com/newuu-se/ERL) release.
+
+The versions are pinned at the top of the [Dockerfile](Dockerfile).
 
 ## Run
 
 **From Docker Hub**
 
 ```bash
-docker run -d -p 8000:8000 -v "$PWD/data:/app/data" newuu/erl-inference-server
+docker run -d -p 8000:8000 -v erl-data:/app/data newuu/erl-inference-server
 ```
 
 **From this repository**
@@ -24,7 +28,12 @@ docker run -d -p 8000:8000 -v "$PWD/data:/app/data" newuu/erl-inference-server
 docker compose up -d --build
 ```
 
-The API docs are then at http://localhost:8000/docs. The database is in `./data/inference.db`.
+The API docs are then at http://localhost:8000/docs. The database and the simulator
+output are kept in a Docker volume. To copy the database out:
+
+```bash
+docker compose cp api:/app/data/inference.db .
+```
 
 ### Settings (environment variables)
 
@@ -33,6 +42,17 @@ The API docs are then at http://localhost:8000/docs. The database is in `./data/
 | `MAX_SESSIONS` | `10` sessions at once (each runs two simulators) |
 | `SESSION_IDLE_TIMEOUT_S` | `1800`: stop a session after this long without a call (`0` = never) |
 | `CORS_ORIGINS` | `*` (comma-separated) |
+| `ROUTE_DIR` | `/opt/erl/route`: NeTrainSim nodes, links and trains files and `nodes_lonlat.csv` |
+| `MODELS_DIR` | `/opt/erl/models`: `forward/` and `return/`, each with `policy.pth` and `run_config.json` |
+
+### Publish a new image
+
+Push a version tag. GitHub Actions builds for amd64 and arm64 and pushes it to Docker Hub
+as `newuu/erl-inference-server:<version>` and `:latest`:
+
+```bash
+git tag v1.0.0 && git push origin v1.0.0
+```
 
 ## API
 
@@ -47,6 +67,18 @@ The API docs are then at http://localhost:8000/docs. The database is in `./data/
 
 `session_id` may be left out while only one session is running.
 
+## Tests
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+pytest
+```
+
+The tests use a small synthetic route, a stand-in for the NeTrainSim binary
+(`tests/fake_netrainsim.py`) and a stub policy, so they run on Linux or macOS without Docker,
+the simulator or the trained model. They also run on GitHub Actions for every pull request.
+
 ## Code layout
 
 Layered: each layer depends only on the ones below it.
@@ -59,4 +91,5 @@ app/
   services/          session use cases: start, predict, finish, stop, idle reaper
   domain/            route model, observation normalizer, GPS track, control rules (no I/O)
   infrastructure/    NeTrainSim processes, SQLite, policy checkpoints, route files
+tests/               pytest, mirroring app/: domain/, infrastructure/, api/
 ```
