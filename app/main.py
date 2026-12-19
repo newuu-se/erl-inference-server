@@ -23,15 +23,16 @@ from app.infrastructure.route_files import RouteFiles
 from app.services.session_service import SessionService
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, policies: PolicyStore | None = None) -> FastAPI:
+    """The FastAPI app. Tests pass their own settings and policy store."""
     settings = settings or Settings.from_env()
+    policies = policies or PolicyStore()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if not settings.simulator_bin.is_file():
             raise RuntimeError(f"NeTrainSim binary not found: {settings.simulator_bin} (set NETRAINSIM_BIN)")
         db = Database(settings.database_path)
-        policies = PolicyStore()
         policies.get(settings.checkpoints["forward"])  # load the common one up front
         route_files = RouteFiles(settings.route_dir, settings.geo_file)
         routes = {trip: route_files.load(trip) for trip in TRIPS}

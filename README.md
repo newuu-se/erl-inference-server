@@ -47,6 +47,18 @@ The API docs are then at http://localhost:8000/docs. The database is in `./data/
 
 `session_id` may be left out while only one session is running.
 
+## Tests
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+pytest
+```
+
+The tests use a small synthetic route, a stand-in for the NeTrainSim binary
+(`tests/fake_netrainsim.py`) and a stub policy, so they run on Linux or macOS without Docker,
+the simulator or the trained model. They also run on GitHub Actions for every pull request.
+
 ## Code layout
 
 Layered: each layer depends only on the ones below it.
@@ -59,4 +71,5 @@ app/
   services/          session use cases: start, predict, finish, stop, idle reaper
   domain/            route model, observation normalizer, GPS track, control rules (no I/O)
   infrastructure/    NeTrainSim processes, SQLite, policy checkpoints, route files
+tests/               pytest, mirroring app/: domain/, infrastructure/, api/
 ```
