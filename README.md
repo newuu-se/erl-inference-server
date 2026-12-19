@@ -47,12 +47,9 @@ docker compose cp api:/app/data/inference.db .
 
 ### Publish a new image
 
-Push a version tag. GitHub Actions builds for amd64 and arm64 and pushes it to Docker Hub
-as `newuu/erl-inference-server:<version>` and `:latest`:
-
-```bash
-git tag v1.0.0 && git push origin v1.0.0
-```
+Changes go through `develop` and reach `main` in a pull request. On that pull request
+GitHub Actions builds the image for amd64 and arm64. Once merged, it pushes it to Docker Hub
+as `newuu/erl-inference-server:latest` and `:sha-<commit>`.
 
 ## API
 
