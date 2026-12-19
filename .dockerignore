@@ -1,7 +1,8 @@
 *
 !Dockerfile
 !requirements.txt
-!*.py
+!app/
+app/**/__pycache__
 !samples/
 !checkpoints/policy_best.pth
 !checkpoints/run_config.json

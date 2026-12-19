@@ -117,21 +117,6 @@ class Simulator:
             self._stderr.close()
 
 
-def floor_command(sim: Simulator, target: float, band_mps: float) -> dict:
-    """train_env.NeTrainSimEnv._command under "floor" semantics, from the
-    simulator's own last state: hold target x limit, but coast when the simulated
-    train is faster than that (+ band) or braked in the last second."""
-    if target <= 0.0:
-        return {"coast": True}
-    st = sim.state or {}
-    faster = float(st.get("speed_mps", 0.0)) > target * float(st.get("speed_limit_mps", 0.0)) + band_mps
-    braked = (
-        sim.last_command is not None and "coast" not in sim.last_command
-        and sim.last_step_regen_kwh > 1e-9 and sim.last_step_energy_kwh <= 1e-9
-    )
-    return {"coast": True} if faster or braked else {"target_frac": round(target, 6)}
-
-
 def step_together(sims: list[Simulator], commands: list) -> None:
     """Advance several simulators one second each: all commands are written before
     any state is read, so the processes compute their steps in parallel. A command
