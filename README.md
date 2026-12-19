@@ -13,7 +13,7 @@ driven by the model next to the energy the real driver is using.
 ## How it works
 
 A trip is a **session**. Each session runs two copies of the
-[UzRailSim-Interactive](https://github.com/newuu-se/UzRailSim-Interactive) train simulator
+[UzRail Interactive Simulator](https://github.com/newuu-se/uzrail-interactive-simulator) train simulator
 alongside the real train:
 
 - **rl** follows the model: every call, the model sets a target speed as a share of the
@@ -29,7 +29,7 @@ top of the [Dockerfile](Dockerfile)):
 
 | What | From |
 |---|---|
-| Train simulator (console build, amd64 and arm64) | [newuu-se/UzRailSim-Interactive](https://github.com/newuu-se/UzRailSim-Interactive/releases) |
+| Train simulator (console build, amd64 and arm64) | [newuu-se/uzrail-interactive-simulator](https://github.com/newuu-se/uzrail-interactive-simulator/releases) |
 | Route: network files and GPS coordinates of the nodes | [newuu-se/train-routes](https://github.com/newuu-se/train-routes/releases) |
 | Trained model: forward and return policies | [newuu-se/rail-energy-saving-rl-model](https://github.com/newuu-se/rail-energy-saving-rl-model/releases) |
 
