@@ -3,14 +3,28 @@
 #   so a forgotten bump can't overwrite a published release.
 # - Push to main: build and push qobiljon/uzrail-driver-advisory-api, tagged with the version
 #   (1.2.3, 1.2, 1) and latest.
+# Runs only when a file that goes into the image changes (see .dockerignore), so changes
+# to docs, tests or editor settings need no new VERSION.
 # Pushing needs the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN.
 name: docker
 
 on:
   pull_request:
     branches: [main]
+    paths:
+      - app/**
+      - requirements.txt
+      - VERSION
+      - Dockerfile
+      - .dockerignore
   push:
     branches: [main]
+    paths:
+      - app/**
+      - requirements.txt
+      - VERSION
+      - Dockerfile
+      - .dockerignore
 
 env:
   IMAGE: qobiljon/uzrail-driver-advisory-api
