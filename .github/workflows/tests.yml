@@ -1,9 +1,9 @@
-# Runs the test suite on every pull request and on pushes to main.
+# Runs the test suite on every pull request and on pushes to main or develop.
 name: tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
 
 jobs:
