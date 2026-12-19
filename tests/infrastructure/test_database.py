@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from app.infrastructure.database import Database
@@ -40,3 +42,61 @@ def test_predictions_are_newest_first_and_limited(db):
 def test_predictions_of_another_session_are_not_returned(db):
     add(db, 1.0)
     assert db.predictions("other", 10) == []
+
+
+def test_predictions_keep_the_session_id_column_name(db):
+    add(db, 1.0)
+    (row,) = db.predictions("s1", 10)
+    assert row["session_id"] == "s1"
+    assert "session" not in row
+
+
+# The schema of the first release, before source, rl_sim_steps and driver_sim_steps
+FIRST_RELEASE_SCHEMA = """
+CREATE TABLE sessions (
+    id TEXT PRIMARY KEY, created_at TEXT NOT NULL, trip TEXT NOT NULL, checkpoint TEXT NOT NULL,
+    deadline_s INTEGER NOT NULL, route_length_m REAL NOT NULL, nodes_file TEXT NOT NULL,
+    links_file TEXT NOT NULL, trains_file TEXT NOT NULL, geo_file TEXT NOT NULL
+);
+CREATE TABLE predictions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id),
+    created_at TEXT NOT NULL, time_s REAL NOT NULL, speed_mps REAL NOT NULL,
+    prev_speed_mps REAL NOT NULL, longitude REAL NOT NULL, latitude REAL NOT NULL,
+    gps_offset_m REAL NOT NULL, distance_m REAL NOT NULL, speed_limit_mps REAL NOT NULL,
+    observation TEXT NOT NULL, raw_action REAL NOT NULL, rl_output REAL NOT NULL,
+    rl_command TEXT NOT NULL, driver_ratio REAL NOT NULL, driver_command TEXT NOT NULL,
+    sim_steps INTEGER NOT NULL, rl_sim_state TEXT, driver_sim_state TEXT
+);
+CREATE INDEX predictions_session ON predictions(session_id, id);
+INSERT INTO sessions VALUES ('s1', 't0', 'forward', 'c', 600, 5000.0, 'n', 'l', 't', 'g');
+INSERT INTO predictions (session_id, created_at, time_s, speed_mps, prev_speed_mps, longitude, latitude,
+    gps_offset_m, distance_m, speed_limit_mps, observation, raw_action, rl_output, rl_command,
+    driver_ratio, driver_command, sim_steps)
+VALUES ('s1', 't1', 1.0, 1.0, 0.0, 69.0, 41.0, 0.0, 10.0, 20.0, '[0.5]', 0.3, 0.65, '{}', 0.05, '{}', 1);
+"""
+
+
+def test_a_first_release_database_gains_the_newer_columns(tmp_path):
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(FIRST_RELEASE_SCHEMA)
+    d = Database(path)
+    try:
+        (old,) = d.predictions("s1", 10)
+        assert old["observation"] == [0.5]
+        assert (old["source"], old["rl_sim_steps"], old["driver_sim_steps"]) == ("gps", None, None)
+        new_id = add(d, 2.0)
+        assert new_id == old["id"] + 1
+        assert d.predictions("s1", 1)[0]["rl_sim_steps"] == [{"t": 1}]
+    finally:
+        d.close()
+
+
+def test_opening_a_database_twice_changes_nothing(tmp_path):
+    path = tmp_path / "inference.db"
+    Database(path).close()
+    with sqlite3.connect(path) as conn:
+        before = conn.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall()
+    Database(path).close()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall() == before
