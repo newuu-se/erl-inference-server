@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.errors import register_error_handlers
 from app.api.routes import router
-from app.config import TRIPS, Settings
+from app.config import TRIPS, VERSION, Settings
 from app.infrastructure.database import Database
 from app.infrastructure.policy import PolicyStore
 from app.infrastructure.route_files import RouteFiles
@@ -46,6 +46,7 @@ def create_app(settings: Settings | None = None, policies: PolicyStore | None = 
     app = FastAPI(
         title="ERL Inference API",
         description="Train-control policy inference with two NeTrainSim shadow simulations.",
+        version=VERSION,
         lifespan=lifespan,
     )
     app.add_middleware(

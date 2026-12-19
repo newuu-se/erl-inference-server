@@ -1,7 +1,8 @@
-# Builds the image for linux/amd64 and linux/arm64.
-# - Pull request into main: build only, so a broken image shows up before the merge.
-# - Push to main: build and push newuu/erl-inference-server to Docker Hub,
-#   tagged latest and with the commit's short SHA.
+# Builds the image for linux/amd64 and linux/arm64, versioned by the VERSION file.
+# - Pull request into main: build only, and fail if VERSION is already on Docker Hub,
+#   so a forgotten bump can't overwrite a published release.
+# - Push to main: build and push newuu/erl-inference-server, tagged with the version
+#   (1.2.3, 1.2, 1) and latest.
 # Pushing needs the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN.
 name: docker
 
@@ -19,6 +20,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+      - id: version
+        run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+      - if: github.event_name == 'pull_request'
+        name: Check that VERSION is new
+        run: |
+          if docker manifest inspect "$IMAGE:${{ steps.version.outputs.version }}" > /dev/null 2>&1; then
+            echo "::error::$IMAGE:${{ steps.version.outputs.version }} is already published. Bump VERSION."
+            exit 1
+          fi
       # arm64 is built under emulation on the amd64 runner
       - uses: docker/setup-qemu-action@v4.4.0
       - uses: docker/setup-buildx-action@v4.4.1
@@ -27,14 +37,15 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      # tags: latest and sha-<short commit>, so every image traces back to its commit
       - id: meta
         uses: docker/metadata-action@v6.2.0
         with:
           images: ${{ env.IMAGE }}
           tags: |
+            type=semver,pattern={{version}},value=${{ steps.version.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.version }}
+            type=semver,pattern={{major}},value=${{ steps.version.outputs.version }}
             type=raw,value=latest
-            type=sha
       - uses: docker/build-push-action@v7.4.0
         with:
           context: .

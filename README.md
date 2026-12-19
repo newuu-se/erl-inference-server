@@ -19,8 +19,11 @@ The versions are pinned at the top of the [Dockerfile](Dockerfile).
 **From Docker Hub**
 
 ```bash
-docker run -d -p 8000:8000 -v erl-data:/app/data newuu/erl-inference-server
+docker run -d -p 8000:8000 -v erl-data:/app/data newuu/erl-inference-server:1.0.0
 ```
+
+Tags: `1.0.0` never changes, `1.0` and `1` follow the newest matching release, `latest`
+is the newest release. `/health` reports the running version.
 
 **From this repository**
 
@@ -47,9 +50,10 @@ docker compose cp api:/app/data/inference.db .
 
 ### Publish a new image
 
-Changes go through `develop` and reach `main` in a pull request. On that pull request
-GitHub Actions builds the image for amd64 and arm64. Once merged, it pushes it to Docker Hub
-as `newuu/erl-inference-server:latest` and `:sha-<commit>`.
+Changes go through `develop` and reach `main` in a pull request. In that pull request,
+bump [VERSION](VERSION) ([semver](https://semver.org): major for breaking API changes).
+GitHub Actions then builds the image for amd64 and arm64, and fails if that version is
+already on Docker Hub. Once merged, it pushes the image tagged with the version and `latest`.
 
 ## API
 
