@@ -12,17 +12,20 @@ class PredictRequest(BaseModel):
     latitude: float = Field(ge=-90, le=90, description="GPS latitude (degrees, WGS84)")
     dt_s: float = Field(1.0, gt=0, description="Seconds between the previous and current speed")
     time_s: float | None = Field(
-        None, ge=0,
+        None,
+        ge=0,
         description="Seconds since departure. The simulators are advanced to this time. "
-                    "Default: wall-clock time since POST /session.",
+        "Default: wall-clock time since POST /session.",
     )
     session_id: str | None = Field(
-        None, description="The session from POST /session. May be left out only while a single session runs")
+        None, description="The session from POST /session. May be left out only while a single session runs"
+    )
     stochastic: bool = Field(False, description="Sample the policy instead of taking its mean")
 
 
 class SimStep(BaseModel):
     """One simulated second."""
+
     t: int = Field(description="Simulator time (s)")
     position_m: float
     speed_mps: float
@@ -37,8 +40,8 @@ class SimOutput(BaseModel):
     state: dict | None
     lonlat: list[float] | None = Field(None, description="Where the simulated train is, [lon, lat]")
     steps: list[SimStep] = Field(
-        default_factory=list,
-        description="Every second simulated by this call, oldest first (the last one is `state`)")
+        default_factory=list, description="Every second simulated by this call, oldest first (the last one is `state`)"
+    )
 
 
 class RLOutput(SimOutput):

@@ -1,0 +1,51 @@
+# Tool settings only: the app is not packaged (see requirements.txt and the Dockerfile).
+
+[tool.ruff]
+target-version = "py312"  # the Docker image's Python
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes: unused names, undefined names
+    "I",        # import order
+    "N",        # pep8 naming
+    "UP",       # pyupgrade: modern syntax for the target version
+    "B",        # bugbear: likely bugs
+    "SIM",      # simplifications
+    "C4",       # comprehensions
+    "PIE",      # misc. lints
+    "RET",      # return statements
+    "PERF",     # performance anti-patterns
+    "PL",       # pylint
+    "PT",       # pytest style
+    "RUF",      # ruff's own rules
+]
+ignore = [
+    "PLR2004",  # magic-value comparison: physical constants and test expectations read better inline
+    "PLR0913",  # too many arguments: simulator and domain functions take many file paths
+    "PLR0917",  # and physical quantities; most are keyword-only
+    "C408",     # dict(...) calls: used on purpose for keyword-style rows
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/fake_netrainsim.py" = ["PLW2901"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["app"]
+ignore_missing_imports = true  # tianshou and torch submodules ship without complete stubs
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[tool.coverage.report]
+# CI fails below this (pytest --cov). Raise it as coverage grows; do not lower it.
+fail_under = 95
+show_missing = true
+skip_covered = true

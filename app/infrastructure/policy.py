@@ -29,8 +29,7 @@ class Policy:
             raise FileNotFoundError(f"Model checkpoint not found: {checkpoint}")
         state = torch.load(checkpoint, map_location=DEVICE, weights_only=True)
         prefix = next(
-            (p for p in ("policy.actor.", "actor.")
-             if isinstance(state, dict) and p + "sigma_param" in state),
+            (p for p in ("policy.actor.", "actor.") if isinstance(state, dict) and p + "sigma_param" in state),
             None,
         )
         if prefix is None:

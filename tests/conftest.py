@@ -48,16 +48,18 @@ def node_lonlat(node_id: int) -> tuple[float, float]:
 
 
 def _write_route(d: Path) -> None:
-    nodes = [f"{n}\t{500000 + (n - 1) * NODE_SPACING_M}\t4500000\t{int(n in STATIONS)}\t0\tND"
-             for n in range(1, N_NODES + 1)]
-    links = [f"{i + 1}\t{i + 1}\t{i + 2}\t{NODE_SPACING_M}\t{limit_of_link(i)}\t0\t{GRADES[i]}\t0.0\t2\t0\t1"
-             for i in range(N_NODES - 1)]
+    nodes = [
+        f"{n}\t{500000 + (n - 1) * NODE_SPACING_M}\t4500000\t{int(n in STATIONS)}\t0\tND" for n in range(1, N_NODES + 1)
+    ]
+    links = [
+        f"{i + 1}\t{i + 1}\t{i + 2}\t{NODE_SPACING_M}\t{limit_of_link(i)}\t0\t{GRADES[i]}\t0.0\t2\t0\t1"
+        for i in range(N_NODES - 1)
+    ]
     (d / "nodes.dat").write_text("Test nodes\n" + f"{N_NODES}\t1\t1\n" + "\n".join(nodes) + "\n")
     (d / "links.dat").write_text("Test links\n" + f"{N_NODES - 1}\t1\t1\n" + "\n".join(links) + "\n")
     consist = "3,1213,0.9,4,0.0024,15.02,19.6,60,1\t2,4,0.0005,15.02,19.6,39,39,0"
     for trip, path in (("forward", f"1,{N_NODES}"), ("return", f"{N_NODES},1")):
-        (d / f"trains_{trip}.dat").write_text(
-            f"Test trains\n1\n1\t{path}\t0\t0.25\t{consist}\n")
+        (d / f"trains_{trip}.dat").write_text(f"Test trains\n1\n1\t{path}\t0\t0.25\t{consist}\n")
     rows = ["node_id,lon,lat"] + [f"{n},{node_lonlat(n)[0]:.9f},{LAT}" for n in range(1, N_NODES + 1)]
     (d / "nodes_lonlat.csv").write_text("\n".join(rows) + "\n")
 
@@ -86,22 +88,31 @@ def geo(forward_route):
 
 # ── API ────────────────────────────────────────────────────────────────────
 class StubPolicy:
-    """Deterministic stand-in for the trained actor: drives at 80 % of the limit."""
+    """Deterministic stand-in for the trained actor. It returns `raw` (by default 0.6:
+    drive at 80 % of the limit) and records every observation it is given."""
 
-    def __init__(self, checkpoint: Path):
+    def __init__(self, checkpoint: Path, raw: float = 0.6):
         self.checkpoint = checkpoint
+        self.raw = raw
+        self.observations: list[np.ndarray] = []
 
     def act(self, obs: np.ndarray, stochastic: bool = False) -> tuple[float, float]:
-        raw = 0.6
-        return raw, (raw + 1) / 2
+        self.observations.append(obs.copy())
+        return self.raw, (self.raw + 1) / 2
 
-    def default_deadline_s(self) -> int:
-        return json.loads((self.checkpoint.parent / "run_config.json").read_text())["deadline_s"]
+    def default_deadline_s(self) -> int | None:
+        cfg = self.checkpoint.parent / "run_config.json"  # as Policy reads it
+        return json.loads(cfg.read_text()).get("deadline_s") if cfg.is_file() else None
 
 
 class StubPolicyStore:
+    """One StubPolicy per checkpoint, as PolicyStore loads each checkpoint once."""
+
+    def __init__(self) -> None:
+        self.policies: dict[Path, StubPolicy] = {}
+
     def get(self, checkpoint: Path) -> StubPolicy:
-        return StubPolicy(checkpoint)
+        return self.policies.setdefault(checkpoint, StubPolicy(checkpoint))
 
 
 def make_settings(tmp_path: Path, route_files: RouteFiles, **overrides) -> Settings:
@@ -131,8 +142,19 @@ def settings(tmp_path, route_files) -> Settings:
 
 
 @pytest.fixture
-def client(settings):
-    with TestClient(create_app(settings, policies=StubPolicyStore())) as c:
+def policies() -> StubPolicyStore:
+    return StubPolicyStore()
+
+
+@pytest.fixture
+def forward_policy(policies, settings) -> StubPolicy:
+    """The stub the forward-trip sessions of `client` use."""
+    return policies.get(settings.checkpoints["forward"])
+
+
+@pytest.fixture
+def client(settings, policies):
+    with TestClient(create_app(settings, policies=policies)) as c:
         yield c
 
 
