@@ -8,7 +8,7 @@ driven by the model next to the energy the real driver is using.
 > [!NOTE]
 > The API serves one route for now: Tashkent (Южный вокзал) – Khodjikent, 74.9 km, in both
 > directions. The model is trained in
-> [newuu-se/rail-energy-saving-rl-model](https://github.com/newuu-se/rail-energy-saving-rl-model).
+> [newuu-se/uzrail-energy-saving-rl-model](https://github.com/newuu-se/uzrail-energy-saving-rl-model).
 
 ## How it works
 
@@ -30,8 +30,8 @@ top of the [Dockerfile](Dockerfile)):
 | What | From |
 |---|---|
 | Train simulator (console build, amd64 and arm64) | [newuu-se/uzrail-interactive-simulator](https://github.com/newuu-se/uzrail-interactive-simulator/releases) |
-| Route: network files and GPS coordinates of the nodes | [newuu-se/train-routes](https://github.com/newuu-se/train-routes/releases) |
-| Trained model: forward and return policies | [newuu-se/rail-energy-saving-rl-model](https://github.com/newuu-se/rail-energy-saving-rl-model/releases) |
+| Route: network files and GPS coordinates of the nodes | [newuu-se/uzrail-route-data](https://github.com/newuu-se/uzrail-route-data/releases) |
+| Trained model: forward and return policies | [newuu-se/uzrail-energy-saving-rl-model](https://github.com/newuu-se/uzrail-energy-saving-rl-model/releases) |
 
 ## Running
 
