@@ -1,7 +1,7 @@
 # Builds the image for linux/amd64 and linux/arm64, versioned by the VERSION file.
 # - Pull request into main: build only, and fail if VERSION is already on Docker Hub,
 #   so a forgotten bump can't overwrite a published release.
-# - Push to main: build and push newuu/erl-inference-server, tagged with the version
+# - Push to main: build and push qobiljon/uzrail-driver-advisory-api, tagged with the version
 #   (1.2.3, 1.2, 1) and latest.
 # Pushing needs the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN.
 name: docker
@@ -13,7 +13,7 @@ on:
     branches: [main]
 
 env:
-  IMAGE: newuu/erl-inference-server
+  IMAGE: qobiljon/uzrail-driver-advisory-api
 
 jobs:
   build:

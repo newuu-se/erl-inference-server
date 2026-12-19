@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
-# ERL inference server: the NeTrainSim simulator, the trained policies, the route
+# UzRail driver advisory API: the NeTrainSim simulator, the trained policies, the route
 # data and the API in one image, for linux/amd64 and linux/arm64.
 #
-#   docker build -t newuu/erl-inference-server .
-#   docker run -d -p 8000:8000 -v erl-data:/app/data newuu/erl-inference-server
+#   docker build -t qobiljon/uzrail-driver-advisory-api .
+#   docker run -d -p 8000:8000 -v advisory-data:/app/data qobiljon/uzrail-driver-advisory-api
 
 # ── Versions ────────────────────────────────────────────────────────────────
 # NeTrainSim console build: release of newuu-se/uzrail-interactive-simulator.
@@ -48,8 +48,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # bin/NeTrainSim finds lib/libNeTrainSimCore.so on its own (rpath $ORIGIN/../lib)
 COPY --from=assets /out/netrainsim/bin /opt/netrainsim/bin
 COPY --from=assets /out/netrainsim/lib /opt/netrainsim/lib
-COPY --from=assets /out/tash-khodji /opt/erl/route
-COPY --from=assets /out/policies /opt/erl/models
+COPY --from=assets /out/tash-khodji /opt/uzrail/route
+COPY --from=assets /out/policies /opt/uzrail/models
 COPY VERSION .
 COPY app app
 

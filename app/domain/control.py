@@ -1,4 +1,5 @@
-"""How policy outputs and real speeds become simulator commands (erl/rl/train_env.py).
+"""How policy outputs and real speeds become simulator commands, as in training
+(rl/train_env.py in uzrail-energy-saving-rl-model).
 
 A command is {"target_frac": f} (hold f x the speed limit) or {"coast": True}.
 """

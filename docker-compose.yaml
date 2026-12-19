@@ -4,7 +4,7 @@
 
 services:
   api:
-    image: newuu/erl-inference-server:${TAG:-latest}
+    image: qobiljon/uzrail-driver-advisory-api:${TAG:-latest}
     build: .
     ports:
       - "8000:8000"
