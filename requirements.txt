@@ -2,6 +2,7 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
 fastapi>=0.115,<1
 numpy>=1.24
+peewee>=3.17,<5
 python-multipart>=0.0.20
 tianshou==2.0.1
 torch>=2.0

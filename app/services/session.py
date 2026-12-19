@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import threading
 import time
@@ -47,10 +48,8 @@ class Session:
 
     def close(self) -> None:
         for sim in (self.rl_sim, self.driver_sim):
-            try:
+            with contextlib.suppress(Exception):
                 sim.close()
-            except Exception:
-                pass
 
     # ── simulator records ──────────────────────────────────────────────────
     def sim_lonlat(self, sim: Simulator) -> list[float] | None:
@@ -63,9 +62,12 @@ class Session:
         lon, lat = self.geo.lonlat_at(pos)
         cmd = sim.last_command or {}
         rec = {
-            "t": self.sim_time_s, "position_m": pos, "speed_mps": float(st.get("speed_mps", 0.0)),
+            "t": self.sim_time_s,
+            "position_m": pos,
+            "speed_mps": float(st.get("speed_mps", 0.0)),
             "energy_kwh": float(st.get("energy_consumed_kwh_cum", sim.consumed_cum_kwh)),
-            "lon": lon, "lat": lat,
+            "lon": lon,
+            "lat": lat,
             "command": None if "coast" in cmd else cmd.get("target_frac"),
         }
         history = self.rl_energy if sim is self.rl_sim else self.driver_energy

@@ -32,4 +32,5 @@ def register_error_handlers(app: FastAPI) -> None:
 def _handler(status: int):
     async def handle(_: Request, exc: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=status)
+
     return handle

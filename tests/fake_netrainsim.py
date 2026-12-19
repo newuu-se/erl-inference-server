@@ -4,7 +4,8 @@
 Same protocol: one JSON command per stdin line ({"target_frac": f} or
 {"coast": true}), one "NTS_JSON {...}" state line per simulated second. The train
 accelerates towards target x limit with a fixed limit and ends at the route length
-(the sum of the link lengths in the -l file).
+(the sum of the link lengths in the -l file). Like NeTrainSim, it also prints lines
+that are not states.
 """
 
 import json
@@ -23,8 +24,7 @@ def route_length(argv: list[str]) -> float:
 def main() -> None:
     length = route_length(sys.argv)
     position = speed = consumed = regenerated = 0.0
-    t = 0
-    for line in sys.stdin:
+    for t, line in enumerate(sys.stdin, start=1):
         command = json.loads(line)
         previous = speed
         if command.get("coast"):
@@ -38,13 +38,20 @@ def main() -> None:
                 speed = max(target, speed - 0.8)
                 regenerated += 0.05
         position = min(length, position + speed)
-        t += 1
         state = {
-            "time_s": t, "position_m": position, "speed_mps": speed,
-            "acceleration_mps2": speed - previous, "speed_limit_mps": LIMIT_MPS,
-            "energy_consumed_kwh_cum": consumed, "energy_regenerated_kwh_cum": regenerated,
-            "notch": int(speed / LIMIT_MPS * 8), "notch_max": 8, "terminated": position >= length,
+            "time_s": t,
+            "position_m": position,
+            "speed_mps": speed,
+            "acceleration_mps2": speed - previous,
+            "speed_limit_mps": LIMIT_MPS,
+            "energy_consumed_kwh_cum": consumed,
+            "energy_regenerated_kwh_cum": regenerated,
+            "notch": int(speed / LIMIT_MPS * 8),
+            "notch_max": 8,
+            "terminated": position >= length,
         }
+        # NeTrainSim also prints progress lines: the client must skip them
+        print(f"step {t} done")
         print("NTS_JSON " + json.dumps(state), flush=True)
 
 

@@ -47,3 +47,23 @@ def test_geometry_lists_line_stations_and_profile(geo, route):
     assert len(g["profile"]) == N_NODES - 1
     assert g["line"][0]["distance_m"] == 0.0
     assert g["line"][-1]["lat"] == LAT
+
+
+@pytest.mark.parametrize(("trip", "mapping"), [("forward", "scaled"), ("return", "scaled, reversed")])
+def test_without_matching_node_ids_the_track_is_scaled(route_files, trip, mapping):
+    route, _ = route_files.load(trip)
+    ids = [n + 100 for n in range(1, N_NODES + 1)]  # ids of another numbering
+    track = GeoTrack(ids, np.array([node_lonlat(n) for n in range(1, N_NODES + 1)]), route)
+    assert track.mapping == mapping
+    assert track.matched_nodes == 0
+    # the forward trip starts at node 1, the return trip at node 11
+    fix = gps(1000.0)
+    expected = 1000.0 if trip == "forward" else ROUTE_LENGTH_M - 1000.0
+    assert track.locate(fix["longitude"], fix["latitude"])[0] == pytest.approx(expected, abs=1.0)
+
+
+def test_geometry_keeps_the_last_point_when_thinned(geo, route):
+    line = geo.geometry(route, max_points=3)["line"]
+    assert len(line) < N_NODES
+    assert line[0]["distance_m"] == 0.0
+    assert line[-1]["distance_m"] == pytest.approx(ROUTE_LENGTH_M, abs=1.0)
