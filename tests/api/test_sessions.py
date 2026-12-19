@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import VERSION
 from app.main import create_app
 from tests.conftest import DEADLINE_S, ROUTE_LENGTH_M, StubPolicyStore, gps, make_settings
 
@@ -18,7 +19,7 @@ def predict(client, session_id=None, distance=100.0, time_s=10, speed=8.0, **ext
 
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok", "sessions": 0, "session_ids": [], "session_id": None}
+    assert client.get("/health").json() == {"status": "ok", "version": VERSION, "sessions": 0, "session_ids": [], "session_id": None}
 
 
 def test_start_session(client):

@@ -2,4 +2,5 @@
 *
 !app/
 !requirements.txt
+!VERSION
 **/__pycache__

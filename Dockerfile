@@ -50,6 +50,7 @@ COPY --from=assets /out/netrainsim/bin /opt/netrainsim/bin
 COPY --from=assets /out/netrainsim/lib /opt/netrainsim/lib
 COPY --from=assets /out/tash-khodji /opt/erl/route
 COPY --from=assets /out/policies /opt/erl/models
+COPY VERSION .
 COPY app app
 
 # The database and session files go to /app/data. Create it owned by the app user,

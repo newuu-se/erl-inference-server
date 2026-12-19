@@ -12,6 +12,8 @@ from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 TRIPS = ("forward", "return")
+# Release version: bump VERSION in the pull request into main (see README)
+VERSION = (PROJECT_DIR / "VERSION").read_text().strip()
 
 
 def _env(name: str, default: str) -> str:

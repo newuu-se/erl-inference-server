@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Form, Request
 
 from app.api.schemas import FinishResponse, PredictRequest, PredictResponse
+from app.config import VERSION
 from app.services.session import HISTORY_POINTS
 from app.services.session_service import SessionService
 
@@ -23,7 +24,7 @@ Service = Annotated[SessionService, Depends(get_service)]
 @router.get("/health")
 def health(service: Service) -> dict:
     ids = service.session_ids()
-    return {"status": "ok", "sessions": len(ids), "session_ids": ids,
+    return {"status": "ok", "version": VERSION, "sessions": len(ids), "session_ids": ids,
             "session_id": ids[0] if len(ids) == 1 else None}
 
 
