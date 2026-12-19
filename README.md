@@ -46,3 +46,17 @@ The API docs are then at http://localhost:8000/docs. The database is in `./data/
 | `GET /predictions` | Logged calls of a session, newest first. |
 
 `session_id` may be left out while only one session is running.
+
+## Code layout
+
+Layered: each layer depends only on the ones below it.
+
+```
+app/
+  main.py            app factory: wiring, CORS, lifespan
+  config.py          settings from environment variables
+  api/               HTTP endpoints, request/response schemas, error → status mapping
+  services/          session use cases: start, predict, finish, stop, idle reaper
+  domain/            route model, observation normalizer, GPS track, control rules (no I/O)
+  infrastructure/    NeTrainSim processes, SQLite, policy checkpoints, route files
+```

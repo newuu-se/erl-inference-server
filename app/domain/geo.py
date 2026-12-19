@@ -1,6 +1,6 @@
 """GPS (longitude, latitude) <-> distance along the route.
 
-A GPS fix is projected onto the track's lon/lat polyline (samples/nodes_lonlat.csv).
+A GPS fix is projected onto the track's lon/lat polyline.
 Rows whose node id lies on the train's path pin that node to its route distance;
 distances in between are interpolated. The polyline's length must be within
 LENGTH_TOLERANCE_M of the route length.
@@ -8,24 +8,16 @@ LENGTH_TOLERANCE_M of the route length.
 
 from __future__ import annotations
 
-import csv
 import math
-from pathlib import Path
 
 import numpy as np
+
+from app.domain.route import Route
 
 EARTH_RADIUS_M = 6_371_008.8
 WGS84_A = 6_378_137.0
 WGS84_E2 = 6.69437999014e-3
 LENGTH_TOLERANCE_M = 50.0
-
-
-def read_lonlat_csv(path: Path) -> tuple[list[int], np.ndarray]:
-    """(node ids, array of [lon, lat]) from a CSV with columns node_id,lon,lat."""
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        rows = list(csv.DictReader(f))
-    ids = [int(r["node_id"]) for r in rows]
-    return ids, np.array([[float(r["lon"]), float(r["lat"])] for r in rows])
 
 
 def ellipsoid_segment_lengths(lonlat: np.ndarray) -> np.ndarray:
@@ -40,7 +32,7 @@ def ellipsoid_segment_lengths(lonlat: np.ndarray) -> np.ndarray:
 class GeoTrack:
     """A lon/lat polyline mapped onto a route's distances."""
 
-    def __init__(self, ids: list[int | None], lonlat: np.ndarray, route) -> None:
+    def __init__(self, ids: list[int | None], lonlat: np.ndarray, route: Route) -> None:
         # drop repeated points (zero-length segments)
         keep = np.concatenate([[True], (np.abs(np.diff(lonlat, axis=0)) > 1e-12).any(axis=1)])
         lonlat, ids = lonlat[keep], [i for i, k in zip(ids, keep) if k]
@@ -131,7 +123,7 @@ class GeoTrack:
         lat = float(np.interp(g, self.geo_cum, self.lonlat[:, 1]))
         return [round(lon, 7), round(lat, 7)]
 
-    def geometry(self, route, max_points: int = 4000) -> dict:
+    def geometry(self, route: Route, max_points: int = 4000) -> dict:
         """What a client needs to draw the route: the line ordered from the start of
         the train's path, its stations and the link profile (limits, grades)."""
         step = max(1, len(self.lonlat) // max_points)

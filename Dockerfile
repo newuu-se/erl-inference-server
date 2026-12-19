@@ -43,7 +43,7 @@ COPY --from=simulator /opt/netrainsim /opt/netrainsim
 # fail the build here if the simulator cannot find its libraries
 RUN ! LD_LIBRARY_PATH=/opt/netrainsim ldd /opt/netrainsim/NeTrainSim | grep "not found"
 
-COPY *.py ./
+COPY app app
 COPY checkpoints/policy_best.pth checkpoints/run_config.json checkpoints/
 COPY checkpoints/return/policy_best.pth checkpoints/return/run_config.json checkpoints/return/
 COPY samples samples
@@ -55,4 +55,4 @@ VOLUME /app/data
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=120s \
     CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
