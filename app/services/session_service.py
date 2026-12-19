@@ -36,8 +36,14 @@ REAP_INTERVAL_S = 30
 
 
 class SessionService:
-    def __init__(self, settings: Settings, db: Database, policies: PolicyStore,
-                 route_files: RouteFiles, routes: dict[str, tuple[Route, GeoTrack]]):
+    def __init__(
+        self,
+        settings: Settings,
+        db: Database,
+        policies: PolicyStore,
+        route_files: RouteFiles,
+        routes: dict[str, tuple[Route, GeoTrack]],
+    ):
         self._settings = settings
         self._db = db
         self._policies = policies
@@ -84,7 +90,8 @@ class SessionService:
         s = self._sessions.get(session_id)
         if s is None:
             raise SessionNotRunningError(
-                f"Session {session_id} is not running (stopped, idle too long, or the server restarted)")
+                f"Session {session_id} is not running (stopped, idle too long, or the server restarted)"
+            )
         return s
 
     def summaries(self, points: int = HISTORY_POINTS) -> list[dict]:
@@ -115,10 +122,15 @@ class SessionService:
             raise self._full_error()
         files = self._route_files.paths(trip)
         self._db.add_session(
-            id=s.id, trip=s.trip, checkpoint=str(s.checkpoint),
-            deadline_s=s.normalizer.deadline_s, route_length_m=s.normalizer.route.length_m,
-            nodes_file=str(files["nodes"]), links_file=str(files["links"]),
-            trains_file=str(files["trains"]), geo_file=str(self._route_files.geo_file),
+            id=s.id,
+            trip=s.trip,
+            checkpoint=str(s.checkpoint),
+            deadline_s=s.normalizer.deadline_s,
+            route_length_m=s.normalizer.route.length_m,
+            nodes_file=str(files["nodes"]),
+            links_file=str(files["links"]),
+            trains_file=str(files["trains"]),
+            geo_file=str(self._route_files.geo_file),
         )
         return s
 
@@ -160,9 +172,16 @@ class SessionService:
             raise SimulatorError(f"Simulator failed to start: {exc}") from None
 
         s = Session(
-            id=sid, label=label.strip() or f"Train {sid[:4]}", trip=trip, directory=directory,
-            normalizer=normalizer, geo=geo, policy=policy,
-            rl_sim=rl_sim, driver_sim=driver_sim, sim_time_s=1,
+            id=sid,
+            label=label.strip() or f"Train {sid[:4]}",
+            trip=trip,
+            directory=directory,
+            normalizer=normalizer,
+            geo=geo,
+            policy=policy,
+            rl_sim=rl_sim,
+            driver_sim=driver_sim,
+            sim_time_s=1,
         )
         s.rl_energy.append([1, rl_sim.consumed_cum_kwh])
         s.driver_energy.append([1, driver_sim.consumed_cum_kwh])
@@ -185,9 +204,18 @@ class SessionService:
         s.last_seen = time.time()
 
     # ── predict ────────────────────────────────────────────────────────────
-    def predict(self, *, speed_mps: float, prev_speed_mps: float, longitude: float,
-                latitude: float, dt_s: float = 1.0, time_s: float | None = None,
-                session_id: str | None = None, stochastic: bool = False) -> dict:
+    def predict(
+        self,
+        *,
+        speed_mps: float,
+        prev_speed_mps: float,
+        longitude: float,
+        latitude: float,
+        dt_s: float = 1.0,
+        time_s: float | None = None,
+        session_id: str | None = None,
+        stochastic: bool = False,
+    ) -> dict:
         """Run the policy on the real train's state and advance both simulators to time_s."""
         s = self.get(session_id)
         with s.lock:
@@ -223,43 +251,72 @@ class SessionService:
             s.last_distance_m = distance
             s.predictions += 1
             s.latest = {
-                "time_s": elapsed, "speed_mps": speed_mps, "speed_limit_mps": limit,
-                "rl_output": a, "coast": target == 0.0,
+                "time_s": elapsed,
+                "speed_mps": speed_mps,
+                "speed_limit_mps": limit,
+                "rl_output": a,
+                "coast": target == 0.0,
                 "recommended_speed_mps": None if target == 0.0 else a * limit,
-                "distance_m": distance, "lonlat": s.geo.lonlat_at(distance),
-                "gps_lonlat": [longitude, latitude], "gps_offset_m": offset,
+                "distance_m": distance,
+                "lonlat": s.geo.lonlat_at(distance),
+                "gps_lonlat": [longitude, latitude],
+                "gps_offset_m": offset,
                 "updated_at": time.time(),
             }
             pid = self._db.add_prediction(
-                session_id=s.id, time_s=elapsed,
-                speed_mps=speed_mps, prev_speed_mps=prev_speed_mps,
-                longitude=longitude, latitude=latitude,
-                gps_offset_m=offset, distance_m=distance, speed_limit_mps=limit,
-                observation=obs.tolist(), raw_action=raw, rl_output=a, rl_command=rl_command,
-                driver_ratio=ratio, driver_command=drv_command, sim_steps=steps,
-                rl_sim_state=s.rl_sim.state, driver_sim_state=s.driver_sim.state,
-                rl_sim_steps=rl_steps, driver_sim_steps=driver_steps,
+                session_id=s.id,
+                time_s=elapsed,
+                speed_mps=speed_mps,
+                prev_speed_mps=prev_speed_mps,
+                longitude=longitude,
+                latitude=latitude,
+                gps_offset_m=offset,
+                distance_m=distance,
+                speed_limit_mps=limit,
+                observation=obs.tolist(),
+                raw_action=raw,
+                rl_output=a,
+                rl_command=rl_command,
+                driver_ratio=ratio,
+                driver_command=drv_command,
+                sim_steps=steps,
+                rl_sim_state=s.rl_sim.state,
+                driver_sim_state=s.driver_sim.state,
+                rl_sim_steps=rl_steps,
+                driver_sim_steps=driver_steps,
             )
             return {
-                "session_id": s.id, "prediction_id": pid, "time_s": elapsed,
-                "sim_time_s": s.sim_time_s, "sim_steps": steps,
-                "distance_m": distance, "gps_offset_m": offset, "lonlat": s.geo.lonlat_at(distance),
-                "speed_limit_mps": limit, "acceleration_mps2": acceleration,
+                "session_id": s.id,
+                "prediction_id": pid,
+                "time_s": elapsed,
+                "sim_time_s": s.sim_time_s,
+                "sim_steps": steps,
+                "distance_m": distance,
+                "gps_offset_m": offset,
+                "lonlat": s.geo.lonlat_at(distance),
+                "speed_limit_mps": limit,
+                "acceleration_mps2": acceleration,
                 "observation": dict(zip(OBSERVATION_NAMES, obs.tolist(), strict=True)),
                 "rl": {
-                    "output": a, "raw_action": raw, "effective_target": target,
-                    "command": rl_command, "state": s.rl_sim.state,
-                    "lonlat": s.sim_lonlat(s.rl_sim), "steps": rl_steps,
+                    "output": a,
+                    "raw_action": raw,
+                    "effective_target": target,
+                    "command": rl_command,
+                    "state": s.rl_sim.state,
+                    "lonlat": s.sim_lonlat(s.rl_sim),
+                    "steps": rl_steps,
                 },
                 "driver": {
-                    "ratio": ratio, "command": drv_command, "state": s.driver_sim.state,
-                    "lonlat": s.sim_lonlat(s.driver_sim), "steps": driver_steps,
+                    "ratio": ratio,
+                    "command": drv_command,
+                    "state": s.driver_sim.state,
+                    "lonlat": s.sim_lonlat(s.driver_sim),
+                    "steps": driver_steps,
                 },
             }
 
     @staticmethod
-    def _advance(s: Session, steps: int, target: float,
-                 drv_command: dict) -> tuple[list[dict], list[dict]]:
+    def _advance(s: Session, steps: int, target: float, drv_command: dict) -> tuple[list[dict], list[dict]]:
         """Step both simulators together, one second at a time. The rl simulator holds
         target x limit but coasts whenever its own train is faster, re-decided every
         simulated second: the "floor" rule the policy was trained with."""
@@ -269,8 +326,7 @@ class SessionService:
             if s.rl_sim.finished and s.driver_sim.finished:
                 break
             rl_was_done, driver_was_done = s.rl_sim.finished, s.driver_sim.finished
-            step_together([s.rl_sim, s.driver_sim],
-                          [lambda sim: floor_command(sim, target), drv_command])
+            step_together([s.rl_sim, s.driver_sim], [lambda sim: floor_command(sim, target), drv_command])
             s.sim_time_s += 1
             if not rl_was_done:
                 rl_steps.append(s.record_step(s.rl_sim))
@@ -314,18 +370,32 @@ class SessionService:
             pos = float(st.get("position_m", 0.0))
             lon, lat = s.geo.lonlat_at(pos)
             self._db.add_prediction(
-                session_id=s.id, source="rl_finish", time_s=float(s.sim_time_s),
-                speed_mps=float(st.get("speed_mps", 0.0)), prev_speed_mps=0.0,
-                longitude=lon, latitude=lat, gps_offset_m=0.0, distance_m=pos,
+                session_id=s.id,
+                source="rl_finish",
+                time_s=float(s.sim_time_s),
+                speed_mps=float(st.get("speed_mps", 0.0)),
+                prev_speed_mps=0.0,
+                longitude=lon,
+                latitude=lat,
+                gps_offset_m=0.0,
+                distance_m=pos,
                 speed_limit_mps=float(st.get("speed_limit_mps", 0.0)),
-                observation=[], raw_action=0.0, rl_output=target,
-                rl_command=sim.last_command or {}, driver_ratio=0.0, driver_command={},
-                sim_steps=len(steps), rl_sim_state=sim.state, driver_sim_state=s.driver_sim.state,
-                rl_sim_steps=steps, driver_sim_steps=[],
+                observation=[],
+                raw_action=0.0,
+                rl_output=target,
+                rl_command=sim.last_command or {},
+                driver_ratio=0.0,
+                driver_command={},
+                sim_steps=len(steps),
+                rl_sim_state=sim.state,
+                driver_sim_state=s.driver_sim.state,
+                rl_sim_steps=steps,
+                driver_sim_steps=[],
             )
             return {
-                "session_id": s.id, "sim_time_s": s.sim_time_s, "sim_steps": len(steps),
+                "session_id": s.id,
+                "sim_time_s": s.sim_time_s,
+                "sim_steps": len(steps),
                 "arrived": bool(sim.finished),
-                "rl": {"command": sim.last_command or {}, "state": sim.state,
-                       "lonlat": [lon, lat], "steps": steps},
+                "rl": {"command": sim.last_command or {}, "state": sim.state, "lonlat": [lon, lat], "steps": steps},
             }

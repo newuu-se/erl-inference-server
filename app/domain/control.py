@@ -38,8 +38,10 @@ def floor_command(sim: SimulatedTrain, target: float, band_mps: float = FLOOR_BA
     st = sim.state or {}
     faster = float(st.get("speed_mps", 0.0)) > target * float(st.get("speed_limit_mps", 0.0)) + band_mps
     braked = (
-        sim.last_command is not None and "coast" not in sim.last_command
-        and sim.last_step_regen_kwh > 1e-9 and sim.last_step_energy_kwh <= 1e-9
+        sim.last_command is not None
+        and "coast" not in sim.last_command
+        and sim.last_step_regen_kwh > 1e-9
+        and sim.last_step_energy_kwh <= 1e-9
     )
     return coast() if faster or braked else {"target_frac": round(target, 6)}
 

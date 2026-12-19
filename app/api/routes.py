@@ -24,8 +24,13 @@ Service = Annotated[SessionService, Depends(get_service)]
 @router.get("/health")
 def health(service: Service) -> dict:
     ids = service.session_ids()
-    return {"status": "ok", "version": VERSION, "sessions": len(ids), "session_ids": ids,
-            "session_id": ids[0] if len(ids) == 1 else None}
+    return {
+        "status": "ok",
+        "version": VERSION,
+        "sessions": len(ids),
+        "session_ids": ids,
+        "session_id": ids[0] if len(ids) == 1 else None,
+    }
 
 
 @router.post("/session")
@@ -40,8 +45,12 @@ def start_session(
     """Start a new session: its own normalizer and its own two simulators.
     Other running sessions are left alone; pass the returned session_id to /predict."""
     s = service.start(trip, deadline_s, label)
-    return {**s.info(), "route": s.geo.geometry(s.normalizer.route),
-            "rl_sim_state": s.rl_sim.state, "driver_sim_state": s.driver_sim.state}
+    return {
+        **s.info(),
+        "route": s.geo.geometry(s.normalizer.route),
+        "rl_sim_state": s.rl_sim.state,
+        "driver_sim_state": s.driver_sim.state,
+    }
 
 
 @router.get("/session")

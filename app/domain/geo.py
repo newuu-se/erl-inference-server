@@ -58,8 +58,9 @@ class GeoTrack:
 
         # anchors: (distance along the polyline, route distance)
         path_index = {n: i for i, n in enumerate(route.path_nodes)}
-        matched = [(self.geo_cum[k], route.cum[path_index[n]])
-                   for k, n in enumerate(ids) if n is not None and n in path_index]
+        matched = [
+            (self.geo_cum[k], route.cum[path_index[n]]) for k, n in enumerate(ids) if n is not None and n in path_index
+        ]
         anchors = None
         if len(matched) >= 2:
             g, d = np.array(matched).T
@@ -99,13 +100,14 @@ class GeoTrack:
             return float(np.interp(route_m, self._d, self._g))
         return float(np.interp(route_m, self._d[::-1], self._g[::-1]))
 
-    def locate(self, lon: float, lat: float, near_route_m: float | None = None,
-               window_m: float = 2_000.0) -> tuple[float, float]:
+    def locate(
+        self, lon: float, lat: float, near_route_m: float | None = None, window_m: float = 2_000.0
+    ) -> tuple[float, float]:
         """(route distance in m, distance of the fix from the track in m)."""
         p = self._to_xy(np.array([lon, lat]))
         a, b = self.xy[:-1], self.xy[1:]
         d = b - a
-        t = np.clip(((p - a) * d).sum(axis=1) / np.maximum((d ** 2).sum(axis=1), 1e-12), 0, 1)
+        t = np.clip(((p - a) * d).sum(axis=1) / np.maximum((d**2).sum(axis=1), 1e-12), 0, 1)
         closest = a + t[:, None] * d
         dist2 = ((closest - p) ** 2).sum(axis=1)
         candidates = np.arange(len(dist2))
@@ -132,20 +134,26 @@ class GeoTrack:
         if idx[-1] != len(self.lonlat) - 1:
             idx.append(len(self.lonlat) - 1)
         line = [
-            {"distance_m": round(self.route_distance(self.geo_cum[i]), 1),
-             "lon": round(float(self.lonlat[i, 0]), 7), "lat": round(float(self.lonlat[i, 1]), 7)}
+            {
+                "distance_m": round(self.route_distance(self.geo_cum[i]), 1),
+                "lon": round(float(self.lonlat[i, 0]), 7),
+                "lat": round(float(self.lonlat[i, 1]), 7),
+            }
             for i in idx
         ]
         line.sort(key=lambda p: p["distance_m"])
         stations = [
-            {"node_id": n, "distance_m": round(float(route.cum[i]), 1),
-             "lonlat": self.lonlat_at(float(route.cum[i]))}
+            {"node_id": n, "distance_m": round(float(route.cum[i]), 1), "lonlat": self.lonlat_at(float(route.cum[i]))}
             for i, n in enumerate(route.path_nodes)
             if route.nodes[n].is_terminal or i in (0, len(route.path_nodes) - 1)
         ]
         profile = [
-            {"start_m": round(float(route.cum[i]), 1), "end_m": round(float(route.cum[i + 1]), 1),
-             "speed_limit_mps": link.speed_limit_mps, "grade_perc": round(float(route.path_grades[i]), 4)}
+            {
+                "start_m": round(float(route.cum[i]), 1),
+                "end_m": round(float(route.cum[i + 1]), 1),
+                "speed_limit_mps": link.speed_limit_mps,
+                "grade_perc": round(float(route.path_grades[i]), 4),
+            }
             for i, link in enumerate(route.path_links)
         ]
         return {

@@ -21,8 +21,16 @@ def normalizer(route):
 
 
 def observe(normalizer, **overrides):
-    values = dict(speed_mps=10.0, acceleration_mps2=0.5, distance_m=1000.0, step_s=120.0,
-                  step_energy_kwh=0.3, notch=4, notch_max=8, prev_target=None)
+    values = dict(
+        speed_mps=10.0,
+        acceleration_mps2=0.5,
+        distance_m=1000.0,
+        step_s=120.0,
+        step_energy_kwh=0.3,
+        notch=4,
+        notch_max=8,
+        prev_target=None,
+    )
     obs, _ = normalizer.observation(**{**values, **overrides})
     return dict(zip(OBSERVATION_NAMES, obs, strict=True))
 
@@ -34,8 +42,15 @@ def test_pace_schedule_stretches_the_full_speed_trip_to_the_deadline():
 
 def test_observation_has_19_features_within_bounds(normalizer):
     obs, features = normalizer.observation(
-        speed_mps=50.0, acceleration_mps2=-9.0, distance_m=1000.0, step_s=10_000.0,
-        step_energy_kwh=9.0, notch=8, notch_max=8, prev_target=0.7)
+        speed_mps=50.0,
+        acceleration_mps2=-9.0,
+        distance_m=1000.0,
+        step_s=10_000.0,
+        step_energy_kwh=9.0,
+        notch=8,
+        notch_max=8,
+        prev_target=0.7,
+    )
     assert obs.shape == (OBSERVATION_SIZE,) == (19,)
     assert (obs >= OBS_LOW).all()
     assert (obs <= OBS_HIGH).all()

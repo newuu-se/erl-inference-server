@@ -38,10 +38,16 @@ def main() -> None:
                 regenerated += 0.05
         position = min(length, position + speed)
         state = {
-            "time_s": t, "position_m": position, "speed_mps": speed,
-            "acceleration_mps2": speed - previous, "speed_limit_mps": LIMIT_MPS,
-            "energy_consumed_kwh_cum": consumed, "energy_regenerated_kwh_cum": regenerated,
-            "notch": int(speed / LIMIT_MPS * 8), "notch_max": 8, "terminated": position >= length,
+            "time_s": t,
+            "position_m": position,
+            "speed_mps": speed,
+            "acceleration_mps2": speed - previous,
+            "speed_limit_mps": LIMIT_MPS,
+            "energy_consumed_kwh_cum": consumed,
+            "energy_regenerated_kwh_cum": regenerated,
+            "notch": int(speed / LIMIT_MPS * 8),
+            "notch_max": 8,
+            "terminated": position >= length,
         }
         print("NTS_JSON " + json.dumps(state), flush=True)
 

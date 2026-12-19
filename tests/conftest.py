@@ -48,16 +48,18 @@ def node_lonlat(node_id: int) -> tuple[float, float]:
 
 
 def _write_route(d: Path) -> None:
-    nodes = [f"{n}\t{500000 + (n - 1) * NODE_SPACING_M}\t4500000\t{int(n in STATIONS)}\t0\tND"
-             for n in range(1, N_NODES + 1)]
-    links = [f"{i + 1}\t{i + 1}\t{i + 2}\t{NODE_SPACING_M}\t{limit_of_link(i)}\t0\t{GRADES[i]}\t0.0\t2\t0\t1"
-             for i in range(N_NODES - 1)]
+    nodes = [
+        f"{n}\t{500000 + (n - 1) * NODE_SPACING_M}\t4500000\t{int(n in STATIONS)}\t0\tND" for n in range(1, N_NODES + 1)
+    ]
+    links = [
+        f"{i + 1}\t{i + 1}\t{i + 2}\t{NODE_SPACING_M}\t{limit_of_link(i)}\t0\t{GRADES[i]}\t0.0\t2\t0\t1"
+        for i in range(N_NODES - 1)
+    ]
     (d / "nodes.dat").write_text("Test nodes\n" + f"{N_NODES}\t1\t1\n" + "\n".join(nodes) + "\n")
     (d / "links.dat").write_text("Test links\n" + f"{N_NODES - 1}\t1\t1\n" + "\n".join(links) + "\n")
     consist = "3,1213,0.9,4,0.0024,15.02,19.6,60,1\t2,4,0.0005,15.02,19.6,39,39,0"
     for trip, path in (("forward", f"1,{N_NODES}"), ("return", f"{N_NODES},1")):
-        (d / f"trains_{trip}.dat").write_text(
-            f"Test trains\n1\n1\t{path}\t0\t0.25\t{consist}\n")
+        (d / f"trains_{trip}.dat").write_text(f"Test trains\n1\n1\t{path}\t0\t0.25\t{consist}\n")
     rows = ["node_id,lon,lat"] + [f"{n},{node_lonlat(n)[0]:.9f},{LAT}" for n in range(1, N_NODES + 1)]
     (d / "nodes_lonlat.csv").write_text("\n".join(rows) + "\n")
 

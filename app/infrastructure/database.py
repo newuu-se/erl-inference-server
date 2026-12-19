@@ -94,7 +94,8 @@ class PredictionRecord(BaseModel):
 
 
 PredictionRecord.add_index(
-    PredictionRecord.index(PredictionRecord.session, PredictionRecord.id, name="predictions_session"))
+    PredictionRecord.index(PredictionRecord.session, PredictionRecord.id, name="predictions_session")
+)
 
 MODELS = (SessionRecord, PredictionRecord)
 # columns that databases made by earlier versions may lack
@@ -126,11 +127,13 @@ class Database:
     def predictions(self, session_id: str, limit: int) -> list[dict]:
         """The newest `limit` predictions of a session, newest first."""
         with self._bound():
-            query = (PredictionRecord.select()
-                    .where(PredictionRecord.session == session_id)
-                    .order_by(PredictionRecord.id.desc())
-                    .limit(limit)
-                    .dicts())
+            query = (
+                PredictionRecord.select()
+                .where(PredictionRecord.session == session_id)
+                .order_by(PredictionRecord.id.desc())
+                .limit(limit)
+                .dicts()
+            )
             return [_with_session_id(r) for r in cast("list[dict]", list(query))]
 
     def close(self) -> None:
@@ -147,9 +150,12 @@ class Database:
         missing = [name for name in LATER_COLUMNS if name not in have]
         if missing:
             migrator = SqliteMigrator(self._db)
-            migrate(*(migrator.add_column(PredictionRecord._meta.table_name, name,
-                                          PredictionRecord._meta.fields[name])
-                      for name in missing))
+            migrate(
+                *(
+                    migrator.add_column(PredictionRecord._meta.table_name, name, PredictionRecord._meta.fields[name])
+                    for name in missing
+                )
+            )
 
 
 def _with_session_id(row: dict) -> dict:

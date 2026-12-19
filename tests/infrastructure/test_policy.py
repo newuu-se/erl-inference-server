@@ -15,7 +15,8 @@ from app.infrastructure.policy import HIDDEN_SIZES, Policy, PolicyStore
 def checkpoint(tmp_path):
     torch.manual_seed(0)
     actor = ContinuousActorProbabilistic(
-        preprocess_net=Net(state_shape=(19,), hidden_sizes=HIDDEN_SIZES), action_shape=(1,), unbounded=True)
+        preprocess_net=Net(state_shape=(19,), hidden_sizes=HIDDEN_SIZES), action_shape=(1,), unbounded=True
+    )
     path = tmp_path / "policy.pth"
     torch.save({f"policy.actor.{k}": v for k, v in actor.state_dict().items()}, path)
     (tmp_path / "run_config.json").write_text(json.dumps({"deadline_s": 7680}))

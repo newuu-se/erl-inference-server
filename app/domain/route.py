@@ -141,9 +141,7 @@ class Route:
         self.max_abs_grade_perc = max(1e-8, *(abs(link.grade_perc) for link in self.links))
         self._limits = np.array([link.speed_limit_mps for link in self.path_links])
         self._curv = np.array([link.curvature for link in self.path_links])
-        terminal_idx = [
-            i for i, n in enumerate(self.path_nodes) if i > 0 and self.nodes[n].is_terminal
-        ]
+        terminal_idx = [i for i, n in enumerate(self.path_nodes) if i > 0 and self.nodes[n].is_terminal]
         last = len(self.path_nodes) - 1
         if last not in terminal_idx:
             terminal_idx.append(last)
@@ -171,10 +169,7 @@ class Route:
         self.path_nodes = nodes
         self.path_links = links
         self.path_grades = np.array(
-            [
-                link.grade_perc if link.from_node == nodes[i] else -link.grade_perc
-                for i, link in enumerate(links)
-            ]
+            [link.grade_perc if link.from_node == nodes[i] else -link.grade_perc for i, link in enumerate(links)]
         )
         self.cum = np.concatenate([[0.0], np.cumsum([link.length_m for link in links])])
         self.length_m = float(self.cum[-1])
@@ -187,9 +182,7 @@ class Route:
     def speed_limit(self, distance_m: float) -> float:
         """The limit the simulator applies (Simulator::playTrainOneTimeStep): the
         lowest of the tip's link and the links under every vehicle's centre."""
-        idx = [self.link_index(distance_m)] + [
-            self.link_index(distance_m - c) for c in self.train.centroids_m
-        ]
+        idx = [self.link_index(distance_m)] + [self.link_index(distance_m - c) for c in self.train.centroids_m]
         return float(self._limits[idx].min())
 
     def lookahead(self, distance_m: float) -> tuple[list[float], list[float]]:
@@ -206,10 +199,7 @@ class Route:
             overlap = np.maximum(hi - lo, 0.0)
             covered = overlap.sum()
             used = overlap > 0
-            mean_grade = (
-                float((self.path_grades[first : last + 1] * overlap).sum() / covered)
-                if covered > 0 else 0.0
-            )
+            mean_grade = float((self.path_grades[first : last + 1] * overlap).sum() / covered) if covered > 0 else 0.0
             min_limit = float(self._limits[first : last + 1][used].min()) if used.any() else 0.0
             if covered < h - 1e-6:
                 min_limit = 0.0

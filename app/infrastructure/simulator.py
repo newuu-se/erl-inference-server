@@ -23,19 +23,22 @@ class SimulatorError(RuntimeError):
 
 
 class Simulator:
-    def __init__(self, binary: str, nodes: Path, links: Path, trains: Path,
-                 workdir: Path, name: str):
+    def __init__(self, binary: str, nodes: Path, links: Path, trains: Path, workdir: Path, name: str):
         self.name = name
         out_dir = workdir / f"sim_{name}"
         out_dir.mkdir(parents=True, exist_ok=True)
         self._stderr_path = workdir / f"sim_{name}.stderr.log"
         # open for the life of the process; closed in close()
         self._stderr = open(self._stderr_path, "w")  # noqa: SIM115
-        command = [binary, "-n", str(nodes), "-l", str(links), "-t", str(trains),
-                   "-p", "1.0", "-o", str(out_dir), "-I"]
+        command = [binary, "-n", str(nodes), "-l", str(links), "-t", str(trains), "-p", "1.0", "-o", str(out_dir), "-I"]
         self._proc: subprocess.Popen[str] | None = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=self._stderr, text=True, bufsize=1, cwd=workdir,
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self._stderr,
+            text=True,
+            bufsize=1,
+            cwd=workdir,
         )
         self._out: queue.Queue[str | None] = queue.Queue()
         threading.Thread(target=self._drain, args=(self._proc.stdout,), daemon=True).start()
@@ -74,16 +77,14 @@ class Simulator:
             try:
                 line = self._out.get(timeout=READ_TIMEOUT_S)
             except queue.Empty:
-                raise SimulatorError(
-                    f"{self.name} simulator gave no output for {READ_TIMEOUT_S:.0f} s"
-                ) from None
+                raise SimulatorError(f"{self.name} simulator gave no output for {READ_TIMEOUT_S:.0f} s") from None
             if line is None:
                 raise SimulatorError(
                     f"{self.name} simulator exited (code {self._proc.poll() if self._proc else None}); "
                     f"see {self._stderr_path}"
                 )
             if line.startswith(STATE_PREFIX):
-                state = json.loads(line[len(STATE_PREFIX):])
+                state = json.loads(line[len(STATE_PREFIX) :])
                 consumed = float(state["energy_consumed_kwh_cum"])
                 self.last_step_energy_kwh = consumed - self.consumed_cum_kwh
                 self.consumed_cum_kwh = consumed
@@ -126,8 +127,9 @@ def step_together(sims: list[Simulator], commands: list) -> None:
         sim.receive()
 
 
-def full_speed_positions(binary: str, nodes: Path, links: Path, trains: Path,
-                         workdir: Path, max_steps: int) -> list[float]:
+def full_speed_positions(
+    binary: str, nodes: Path, links: Path, trains: Path, workdir: Path, max_steps: int
+) -> list[float]:
     """Positions (m) after each second of the full-speed trip, driven exactly like
     train_env._pace_schedule: one coast second, then 100 % of the limit."""
     sim = Simulator(binary, nodes, links, trains, workdir, "pace")
