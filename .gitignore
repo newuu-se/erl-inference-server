@@ -1,6 +1,12 @@
 # Created by https://www.toptal.com/developers/gitignore/api/windows,linux,macos,python
 # Edit at https://www.toptal.com/developers/gitignore?templates=windows,linux,macos,python
 
+# Binary files (NeTrainSim console binary, route data, RL model weights)
+bin/
+
+# Local runtime output (SQLite database, simulator session files)
+data/
+
 ### Linux ###
 *~
 

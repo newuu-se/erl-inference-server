@@ -10,7 +10,12 @@
       "request": "launch",
       "module": "uvicorn",
       "args": ["app.main:app", "--reload"],
-      "jinja": true
+      "jinja": true,
+      "env": {
+        "NETRAINSIM_BIN": "${workspaceFolder}/bin/netrainsim/bin/NeTrainSim",
+        "ROUTE_DIR": "${workspaceFolder}/bin/tash-khodji",
+        "MODELS_DIR": "${workspaceFolder}/bin/policies"
+      }
     }
   ]
 }

@@ -53,6 +53,7 @@ Environment variables, all optional:
 | `MAX_SESSIONS` | `10` | Sessions at once; each runs two simulators |
 | `SESSION_IDLE_TIMEOUT_S` | `1800` | Stop a session after this many seconds without a call (`0` = never) |
 | `CORS_ORIGINS` | `*` | Allowed browser origins, comma-separated |
+| `NETRAINSIM_BIN` | `/opt/netrainsim/bin/NeTrainSim` | The simulator's console binary |
 | `ROUTE_DIR` | `/opt/uzrail/route` | Route files: `nodes.dat`, `links.dat`, `trains_forward.dat`, `trains_return.dat`, `nodes_lonlat.csv` |
 | `MODELS_DIR` | `/opt/uzrail/models` | `forward/` and `return/`, each with `policy.pth` and `run_config.json` |
 
