@@ -10,7 +10,7 @@ Every call is logged to SQLite. The image contains:
 
 - the NeTrainSim simulator, from a [newuu-se/UzRailSim-Interactive](https://github.com/newuu-se/UzRailSim-Interactive) release,
 - the Tashkent–Khodjikent route, from a [newuu-se/train-routes](https://github.com/newuu-se/train-routes) release,
-- the forward and return policies, from a [newuu-se/ERL](https://github.com/newuu-se/ERL) release.
+- the forward and return policies, from a [newuu-se/rail-energy-saving-rl-model](https://github.com/newuu-se/rail-energy-saving-rl-model) release.
 
 The versions are pinned at the top of the [Dockerfile](Dockerfile).
 
