@@ -1,13 +1,16 @@
 # Build and run the inference server from this repository:
 #   docker compose up -d --build
-# API docs: http://localhost:8000/docs   Database and session files: ./data
+# API docs: http://localhost:8000/docs. The database and session files are kept in the "data" volume.
 
 services:
   api:
+    image: qobiljon/uzrail-driver-advisory-api:${TAG:-latest}
     build: .
-    image: erl-inference:latest
-    restart: unless-stopped
     ports:
       - "8000:8000"
+    restart: unless-stopped
     volumes:
-      - ./data:/app/data
+      - data:/app/data
+
+volumes:
+  data:

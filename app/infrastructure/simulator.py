@@ -1,13 +1,13 @@
 """One NeTrainSim process in interactive mode (-I): one JSON command in, one state out.
 
-Same protocol as erl/rl/train_env.py: write {"target_frac": f} or {"coast": true}
-on stdin, the simulator runs one second and prints "NTS_JSON {...}" on stdout.
+Same protocol as in training (rl/train_env.py in uzrail-energy-saving-rl-model):
+write {"target_frac": f} or {"coast": true} on stdin, the simulator runs one second
+and prints "NTS_JSON {...}" on stdout.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import queue
 import subprocess
 import threading
@@ -29,19 +29,11 @@ class Simulator:
         out_dir.mkdir(parents=True, exist_ok=True)
         self._stderr_path = workdir / f"sim_{name}.stderr.log"
         self._stderr = open(self._stderr_path, "w")
-        env = os.environ.copy()
-        # The build embeds an absolute rpath from the machine it was built on;
-        # libNeTrainSimCore.so sits next to the binary, so point the loader there.
-        bin_dir = str(Path(binary).resolve().parent)
-        env["LD_LIBRARY_PATH"] = os.pathsep.join(
-            p for p in (bin_dir, str(Path(bin_dir).parent / "NeTrainSim"),
-                        env.get("LD_LIBRARY_PATH", "")) if p
-        )
         command = [binary, "-n", str(nodes), "-l", str(links), "-t", str(trains),
                    "-p", "1.0", "-o", str(out_dir), "-I"]
         self._proc = subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=self._stderr, text=True, bufsize=1, env=env, cwd=workdir,
+            stderr=self._stderr, text=True, bufsize=1, cwd=workdir,
         )
         self._out: queue.Queue = queue.Queue()
         threading.Thread(target=self._drain, daemon=True).start()
