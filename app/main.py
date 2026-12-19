@@ -1,4 +1,4 @@
-"""FastAPI inference server for the ERL continuous-target policy.
+"""UzRail driver advisory API: energy-saving target speeds from the trained RL policy.
 
 Layers, each depending only on the ones below it:
   api/             HTTP endpoints, request/response schemas, error mapping
@@ -44,7 +44,7 @@ def create_app(settings: Settings | None = None, policies: PolicyStore | None = 
         db.close()
 
     app = FastAPI(
-        title="ERL Inference API",
+        title="UzRail Driver Advisory API",
         description="Train-control policy inference with two NeTrainSim shadow simulations.",
         version=VERSION,
         lifespan=lifespan,

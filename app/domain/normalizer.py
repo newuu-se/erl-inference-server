@@ -1,5 +1,6 @@
-"""The policy's 19-float observation, normalized exactly like erl/rl/train_env.py,
-so the policy sees real-train data the same way it saw the simulator in training."""
+"""The policy's 19-float observation, normalized exactly like in training
+(rl/train_env.py in uzrail-energy-saving-rl-model), so the policy sees real-train
+data the same way it saw the simulator."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import numpy as np
 
 from app.domain.route import Route
 
-# ── Normalization constants (erl/rl/train_env.py) ───────────────────────────
+# ── Normalization constants (from training) ─────────────────────────────────
 SPEED_HEADROOM = 0.95  # speed / (max route limit / 0.95)
 ENERGY_MAX = 1.5  # kWh per simulator second
 MAXSPEED_MAX = 22.22  # m/s, speed-limit features

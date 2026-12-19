@@ -39,8 +39,8 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> Settings:
-        models_dir = _path("MODELS_DIR", "/opt/erl/models")
-        route_dir = _path("ROUTE_DIR", "/opt/erl/route")
+        models_dir = _path("MODELS_DIR", "/opt/uzrail/models")
+        route_dir = _path("ROUTE_DIR", "/opt/uzrail/route")
         return cls(
             checkpoints={trip: models_dir / trip / "policy.pth" for trip in TRIPS},
             simulator_bin=_path("NETRAINSIM_BIN", "/opt/netrainsim/bin/NeTrainSim"),

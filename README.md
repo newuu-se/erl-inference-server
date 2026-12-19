@@ -1,4 +1,4 @@
-# erl-inference-server
+# uzrail-driver-advisory-api
 
 An HTTP API that suggests energy-saving target speeds to a train driver in real time. The train
 app sends the train's GPS position and speed; the API answers with the speed the trained
@@ -38,7 +38,7 @@ top of the [Dockerfile](Dockerfile)):
 ### From Docker Hub
 
 ```shell
-docker run -d -p 8000:8000 -v erl-data:/app/data newuu/erl-inference-server:1.0.0
+docker run -d -p 8000:8000 -v advisory-data:/app/data qobiljon/uzrail-driver-advisory-api:1.0.0
 ```
 
 The tag `1.0.0` never changes; `1.0` and `1` follow the newest matching release, and
@@ -66,8 +66,8 @@ Environment variables, all optional:
 | `MAX_SESSIONS` | `10` | Sessions at once; each runs two simulators |
 | `SESSION_IDLE_TIMEOUT_S` | `1800` | Stop a session after this many seconds without a call (`0` = never) |
 | `CORS_ORIGINS` | `*` | Allowed browser origins, comma-separated |
-| `ROUTE_DIR` | `/opt/erl/route` | Route files: `nodes.dat`, `links.dat`, `trains_forward.dat`, `trains_return.dat`, `nodes_lonlat.csv` |
-| `MODELS_DIR` | `/opt/erl/models` | `forward/` and `return/`, each with `policy.pth` and `run_config.json` |
+| `ROUTE_DIR` | `/opt/uzrail/route` | Route files: `nodes.dat`, `links.dat`, `trains_forward.dat`, `trains_return.dat`, `nodes_lonlat.csv` |
+| `MODELS_DIR` | `/opt/uzrail/models` | `forward/` and `return/`, each with `policy.pth` and `run_config.json` |
 
 ## API
 
@@ -127,5 +127,5 @@ tests/               pytest, mirroring app/
 2. To release, open a pull request from `develop` into `main`, and bump [VERSION](VERSION)
    in it ([semver](https://semver.org): major for breaking API changes). The image is
    built for amd64 and arm64; the check fails if that version is already on Docker Hub.
-3. Each merge into `main` pushes `newuu/erl-inference-server` to Docker Hub, tagged with
+3. Each merge into `main` pushes `qobiljon/uzrail-driver-advisory-api` to Docker Hub, tagged with
    the version and `latest`.

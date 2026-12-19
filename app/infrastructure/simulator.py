@@ -1,7 +1,8 @@
 """One NeTrainSim process in interactive mode (-I): one JSON command in, one state out.
 
-Same protocol as erl/rl/train_env.py: write {"target_frac": f} or {"coast": true}
-on stdin, the simulator runs one second and prints "NTS_JSON {...}" on stdout.
+Same protocol as in training (rl/train_env.py in uzrail-energy-saving-rl-model):
+write {"target_frac": f} or {"coast": true} on stdin, the simulator runs one second
+and prints "NTS_JSON {...}" on stdout.
 """
 
 from __future__ import annotations
