@@ -112,6 +112,8 @@ class Simulator:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=5)
+            if proc.stdout:
+                proc.stdout.close()  # the drain thread has seen its end: the process exited
             self._stderr.close()
 
 
