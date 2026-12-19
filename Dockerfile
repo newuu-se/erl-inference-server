@@ -6,7 +6,7 @@
 #   docker run -d -p 8000:8000 -v erl-data:/app/data newuu/erl-inference-server
 
 # ── Versions ────────────────────────────────────────────────────────────────
-# NeTrainSim console build: release of newuu-se/UzRailSim-Interactive.
+# NeTrainSim console build: release of newuu-se/uzrail-interactive-simulator.
 # The checksum is of its SHA256SUMS file, which covers the archive of every architecture.
 ARG NETRAINSIM_VERSION=v0.1.4-build.1
 ARG NETRAINSIM_SUMS_SHA256=fb3209faf680dbf1c871f9ea85b261c74eea9cdd38c99a1b3b6d79bfdad15fcb
@@ -24,8 +24,8 @@ ARG NETRAINSIM_VERSION NETRAINSIM_SUMS_SHA256 DATA_VERSION DATA_SHA256 MODELS_VE
 ARG TARGETARCH
 WORKDIR /tmp/assets
 ADD --checksum=sha256:${NETRAINSIM_SUMS_SHA256} \
-    https://github.com/newuu-se/UzRailSim-Interactive/releases/download/${NETRAINSIM_VERSION}/SHA256SUMS .
-ADD https://github.com/newuu-se/UzRailSim-Interactive/releases/download/${NETRAINSIM_VERSION}/netrainsim-linux-${TARGETARCH}.tar.gz .
+    https://github.com/newuu-se/uzrail-interactive-simulator/releases/download/${NETRAINSIM_VERSION}/SHA256SUMS .
+ADD https://github.com/newuu-se/uzrail-interactive-simulator/releases/download/${NETRAINSIM_VERSION}/netrainsim-linux-${TARGETARCH}.tar.gz .
 ADD --checksum=sha256:${DATA_SHA256} \
     https://github.com/newuu-se/train-routes/releases/download/${DATA_VERSION}/tash-khodji.tar.gz .
 ADD --checksum=sha256:${MODELS_SHA256} \
