@@ -1,4 +1,8 @@
-"""Settings, read from environment variables. Relative paths are from the project root."""
+"""Settings, read from environment variables.
+
+The defaults are the paths inside the Docker image. Relative paths are resolved
+from the project root (/app in the image).
+"""
 
 from __future__ import annotations
 
@@ -25,25 +29,24 @@ class Settings:
     simulator_bin: Path
     database_path: Path
     sessions_dir: Path  # simulator output, one folder per session
-    route_dir: Path
-    geo_file: Path
+    route_dir: Path  # NeTrainSim nodes, links and trains files
+    geo_file: Path  # the track's lon/lat table
     max_sessions: int
     session_idle_timeout_s: float  # stop a session after this long without a call; 0 = never
     cors_origins: list[str]
 
     @classmethod
     def from_env(cls) -> Settings:
+        models_dir = _path("MODELS_DIR", "/opt/erl/models")
+        route_dir = _path("ROUTE_DIR", "/opt/erl/route")
         return cls(
-            checkpoints={
-                "forward": _path("MODEL_CHECKPOINT_PATH", "checkpoints/policy_best.pth"),
-                "return": _path("MODEL_CHECKPOINT_PATH_RETURN", "checkpoints/return/policy_best.pth"),
-            },
-            simulator_bin=_path("NETRAINSIM_BIN", "../NeTrainSim/build-linux/src/NeTrainSimConsole/NeTrainSim"),
+            checkpoints={trip: models_dir / trip / "policy.pth" for trip in TRIPS},
+            simulator_bin=_path("NETRAINSIM_BIN", "/opt/netrainsim/NeTrainSim"),
             database_path=_path("DATABASE_PATH", "data/inference.db"),
-            sessions_dir=_path("SESSIONS_DIR", "sessions"),
-            route_dir=PROJECT_DIR / "samples" / "route",
-            geo_file=PROJECT_DIR / "samples" / "nodes_lonlat.csv",
+            sessions_dir=_path("SESSIONS_DIR", "data/sessions"),
+            route_dir=route_dir,
+            geo_file=route_dir / "nodes_lonlat.csv",
             max_sessions=int(_env("MAX_SESSIONS", "10")),
             session_idle_timeout_s=float(_env("SESSION_IDLE_TIMEOUT_S", "1800")),
-            cors_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()],
+            cors_origins=[o.strip() for o in _env("CORS_ORIGINS", "*").split(",") if o.strip()],
         )

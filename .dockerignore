@@ -1,10 +1,5 @@
+# The build context holds only what the image copies; the rest stays out.
 *
-!Dockerfile
-!requirements.txt
 !app/
-app/**/__pycache__
-!samples/
-!checkpoints/policy_best.pth
-!checkpoints/run_config.json
-!checkpoints/return/policy_best.pth
-!checkpoints/return/run_config.json
+!requirements.txt
+**/__pycache__
