@@ -1,9 +1,6 @@
 fastapi>=0.115,<1
 numpy>=1.24
-python-dotenv>=1.2.4
 python-multipart>=0.0.20
 tianshou==2.0.1
 torch>=2.0
 uvicorn[standard]>=0.30,<1
-# tests/replay.py only
-httpx>=0.27

@@ -1,25 +1,16 @@
 """GPS (longitude, latitude) <-> distance along the route.
 
-The route files (nodes/links) give the distances the simulator and the policy use;
-a separate table of real longitude/latitude points gives the track's shape on the
-earth. A GPS fix is projected onto that polyline, and the distance along the
-polyline is converted to a route distance:
-
-- if the table has node ids that match nodes of the train's path, each matched
-  node is pinned to its route distance and the distance in between is
-  interpolated (per-segment lengths may differ from the links file);
-- otherwise the polyline is scaled as a whole to the route length.
-
-Either way the polyline's total length must be within LENGTH_TOLERANCE_M of the
-route length, or the table is rejected.
+A GPS fix is projected onto the track's lon/lat polyline (samples/nodes_lonlat.csv).
+Rows whose node id lies on the train's path pin that node to its route distance;
+distances in between are interpolated. The polyline's length must be within
+LENGTH_TOLERANCE_M of the route length.
 """
 
 from __future__ import annotations
 
 import csv
-import io
-import json
 import math
+from pathlib import Path
 
 import numpy as np
 
@@ -27,106 +18,14 @@ EARTH_RADIUS_M = 6_371_008.8
 WGS84_A = 6_378_137.0
 WGS84_E2 = 6.69437999014e-3
 LENGTH_TOLERANCE_M = 50.0
-LON_NAMES = ("lon", "lng", "long", "longitude")
-LAT_NAMES = ("lat", "latitude")
-ID_NAMES = ("node_id", "node", "id", "nodeid")
 
 
-class GeoTableError(ValueError):
-    pass
-
-
-def parse_geo_table(text: str) -> tuple[list[int | None], np.ndarray]:
-    """(node ids or Nones, array of [lon, lat]) from a CSV/TSV table or a GeoJSON
-    LineString. Rows must follow the track from one end to the other.
-
-    CSV: a header naming the columns (lon/lng/longitude, lat/latitude and,
-    optionally, node_id/id), or no header with columns lon,lat or id,lon,lat."""
-    stripped = text.lstrip()
-    if stripped.startswith("{"):
-        return _parse_geojson(stripped)
-    lines = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
-    if len(lines) < 2:
-        raise GeoTableError("the lon/lat table needs at least 2 rows")
-    sample = "\n".join(lines[:20])
-    delimiter = next((d for d in (",", "\t", ";") if d in sample), None)
-    rows = [
-        [c.strip() for c in (r if delimiter else r[0].split())]
-        for r in csv.reader(io.StringIO("\n".join(lines)), delimiter=delimiter or ",")
-    ]
-    header = [c.lower() for c in rows[0]]
-    has_header = any(not _is_number(c) for c in header)
-    if has_header:
-        lon_i = _column(header, LON_NAMES)
-        lat_i = _column(header, LAT_NAMES)
-        if lon_i is None or lat_i is None:
-            raise GeoTableError(
-                f"the lon/lat table header {rows[0]} needs a longitude column "
-                f"({'/'.join(LON_NAMES)}) and a latitude column ({'/'.join(LAT_NAMES)})"
-            )
-        id_i = _column(header, ID_NAMES)
-        rows = rows[1:]
-    elif len(header) == 2:
-        id_i, lon_i, lat_i = None, 0, 1
-    elif len(header) >= 3:
-        id_i, lon_i, lat_i = 0, 1, 2
-    else:
-        raise GeoTableError("the lon/lat table needs columns lon,lat or id,lon,lat")
-
-    ids: list[int | None] = []
-    points = []
-    for n, r in enumerate(rows, start=2 if has_header else 1):
-        try:
-            lon, lat = float(r[lon_i]), float(r[lat_i])
-            node = int(float(r[id_i])) if id_i is not None and r[id_i] != "" else None
-        except (ValueError, IndexError):
-            raise GeoTableError(f"lon/lat table row {n}: cannot read {r}") from None
-        ids.append(node)
-        points.append((lon, lat))
-    return ids, _validated(np.array(points, dtype=float))
-
-
-def _parse_geojson(text: str) -> tuple[list[int | None], np.ndarray]:
-    try:
-        obj = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise GeoTableError(f"invalid GeoJSON: {exc}") from None
-    stack = [obj]
-    while stack:
-        o = stack.pop(0)
-        if not isinstance(o, dict):
-            continue
-        if o.get("type") == "LineString":
-            pts = np.array([c[:2] for c in o.get("coordinates", [])], dtype=float)
-            return [None] * len(pts), _validated(pts)
-        if o.get("type") == "Feature":
-            stack.append(o.get("geometry"))
-        if o.get("type") == "FeatureCollection":
-            stack.extend(o.get("features", []))
-    raise GeoTableError("GeoJSON has no LineString")
-
-
-def _validated(points: np.ndarray) -> np.ndarray:
-    if len(points) < 2 or points.ndim != 2:
-        raise GeoTableError("the lon/lat table needs at least 2 points")
-    if not np.isfinite(points).all():
-        raise GeoTableError("the lon/lat table has non-numeric values")
-    if (np.abs(points[:, 0]) > 180).any() or (np.abs(points[:, 1]) > 90).any():
-        raise GeoTableError("longitudes must be within ±180 and latitudes within ±90 "
-                            "(are the columns swapped, or are these projected coordinates?)")
-    return points
-
-
-def _column(header: list[str], names: tuple[str, ...]) -> int | None:
-    return next((i for i, h in enumerate(header) if h in names), None)
-
-
-def _is_number(s: str) -> bool:
-    try:
-        float(s)
-        return True
-    except ValueError:
-        return False
+def read_lonlat_csv(path: Path) -> tuple[list[int], np.ndarray]:
+    """(node ids, array of [lon, lat]) from a CSV with columns node_id,lon,lat."""
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    ids = [int(r["node_id"]) for r in rows]
+    return ids, np.array([[float(r["lon"]), float(r["lat"])] for r in rows])
 
 
 def ellipsoid_segment_lengths(lonlat: np.ndarray) -> np.ndarray:
@@ -158,7 +57,7 @@ class GeoTrack:
 
         diff = self.geo_length_m - route.length_m
         if abs(diff) > LENGTH_TOLERANCE_M:
-            raise GeoTableError(
+            raise ValueError(
                 f"the lon/lat track is {self.geo_length_m:,.0f} m long but the route in the "
                 f"links file is {route.length_m:,.0f} m ({diff:+,.0f} m; at most "
                 f"±{LENGTH_TOLERANCE_M:.0f} m allowed). Is it the same line?"

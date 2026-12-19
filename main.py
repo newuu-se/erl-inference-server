@@ -1,22 +1,9 @@
 """FastAPI inference server for the ERL continuous-target policy.
 
-Flow:
-  POST /route     check the nodes, links, trains and lon/lat files and return the
-                  route to draw, without starting anything.
-  POST /session   start a new session from the built-in sample route files. The
-                  server builds the route normalizer, measures the pace schedule (one
-                  full-speed simulator trip, as in training) and starts two NeTrainSim
-                  processes in interactive mode (-n, -l, -t, -I):
-                    "rl"     driven by the policy's target,
-                    "driver" driven by the real driver's speed / speed limit.
-                  Several sessions (trains) run at the same time, each with its own
-                  normalizer and its own two simulators.
-  POST /predict   session id, real-train speed, previous speed and GPS longitude/latitude.
-                  The server builds the 19 normalized features, runs the policy, advances
-                  that session's simulators to the current trip time and returns both
-                  states. Every call is logged to SQLite.
-  GET  /sessions  every running session with its latest speeds, energies, positions and
-                  energy history (for the dashboard).
+Each session runs two NeTrainSim simulators in interactive mode: "rl" follows the
+policy's target, "driver" follows the real driver's speed. /predict turns a real
+train's speed and GPS fix into the policy's 19 features, runs the policy, advances
+both simulators to the current trip time and logs everything to SQLite.
 """
 
 from __future__ import annotations
@@ -35,8 +22,7 @@ from typing import Literal
 
 import numpy as np
 import torch
-from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from tianshou.utils.net.common import Net
@@ -44,12 +30,11 @@ from tianshou.utils.net.continuous import ContinuousActorProbabilistic
 from torch.distributions import Independent, Normal
 
 from db import Database
-from geo import GeoTableError, GeoTrack, parse_geo_table
+from geo import GeoTrack, read_lonlat_csv
 from route import OBSERVATION_NAMES, TIME_MAX, Normalizer, Route, pace_schedule, parse_links, parse_nodes, parse_train
 from simulator import Simulator, SimulatorError, floor_command, full_speed_positions, step_together
 
 PROJECT_DIR = Path(__file__).resolve().parent
-load_dotenv(PROJECT_DIR / ".env")
 
 OBSERVATION_SIZE = 19
 HIDDEN_SIZES = [256, 128, 64]
@@ -78,16 +63,23 @@ SESSIONS_DIR = _path("SESSIONS_DIR", "sessions")
 MAX_SESSIONS = int(os.environ.get("MAX_SESSIONS", "").strip() or 10)
 # a session that gets no call for this long is stopped (0 = never)
 SESSION_IDLE_TIMEOUT_S = float(os.environ.get("SESSION_IDLE_TIMEOUT_S", "").strip() or 1800)
-SAMPLE_DIR = PROJECT_DIR / "samples"
+ROUTE_DIR = PROJECT_DIR / "samples" / "route"
+GEO_FILE = PROJECT_DIR / "samples" / "nodes_lonlat.csv"
+TRIPS = ("forward", "return")
 
 
-def session_route_files(trip: str) -> dict[str, Path]:
+def route_files(trip: str) -> dict[str, Path]:
     return {
-        "nodes": SAMPLE_DIR / "route" / "nodes.dat",
-        "links": SAMPLE_DIR / "route" / "links.dat",
-        "trains": SAMPLE_DIR / "route" / f"trains_{trip}.dat",
-        "geo": SAMPLE_DIR / "nodes_lonlat.csv",
+        "nodes": ROUTE_DIR / "nodes.dat",
+        "links": ROUTE_DIR / "links.dat",
+        "trains": ROUTE_DIR / f"trains_{trip}.dat",
     }
+
+
+def load_route(trip: str) -> tuple[Route, GeoTrack]:
+    f = {k: p.read_text(encoding="utf-8-sig") for k, p in route_files(trip).items()}
+    route = Route(parse_nodes(f["nodes"]), parse_links(f["links"]), parse_train(f["trains"]))
+    return route, GeoTrack(*read_lonlat_csv(GEO_FILE), route)
 
 
 # ── Policy ──────────────────────────────────────────────────────────────────
@@ -234,44 +226,12 @@ class Session:
         }
 
 
-def _read_upload(upload: UploadFile) -> str:
-    try:
-        return upload.file.read().decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise HTTPException(400, f"{upload.filename}: not a text file") from None
-
-
-def _read_session_route_files(files: dict[str, Path]) -> tuple[str, str, str, str]:
-    texts: list[str] = []
-    for name, path in files.items():
-        try:
-            texts.append(path.read_text(encoding="utf-8-sig"))
-        except FileNotFoundError:
-            raise HTTPException(500, f"Required session route file not found: {path}") from None
-        except UnicodeDecodeError:
-            raise HTTPException(500, f"Required session route file is not text: {path}") from None
-    return texts[0], texts[1], texts[2], texts[3]
-
-
-def build_route(nodes_text: str, links_text: str, trains_text: str,
-                geo_text: str) -> tuple[Route, GeoTrack]:
-    try:
-        route = Route(parse_nodes(nodes_text), parse_links(links_text), parse_train(trains_text))
-    except (ValueError, IndexError, KeyError) as exc:
-        raise HTTPException(400, f"Could not read the route files: {exc}") from None
-    try:
-        geo = GeoTrack(*parse_geo_table(geo_text), route)
-    except GeoTableError as exc:
-        raise HTTPException(400, f"lon/lat table: {exc}") from None
-    return route, geo
-
-
 _actors_lock = threading.Lock()
 
 
-def create_session(nodes_text: str, links_text: str, trains_text: str, geo_text: str,
-                   trip: str, deadline_s: int | None, actors: dict, label: str = "") -> Session:
-    route, geo = build_route(nodes_text, links_text, trains_text, geo_text)
+def create_session(trip: str, deadline_s: int | None, actors: dict, routes: dict,
+                   label: str = "") -> Session:
+    route, geo = routes[trip]
 
     checkpoint = CHECKPOINTS[trip]
     with _actors_lock:  # the policy is loaded once and shared by all sessions of that trip
@@ -286,12 +246,8 @@ def create_session(nodes_text: str, links_text: str, trains_text: str, geo_text:
     directory = SESSIONS_DIR / sid
     directory.mkdir(parents=True)
     label = label.strip() or f"Train {sid[:4]}"
-    files = {"nodes": nodes_text, "links": links_text, "trains": trains_text, "geo": geo_text}
-    paths = {}
-    for name, text in files.items():
-        paths[name] = directory / (f"{name}.dat" if name != "geo" else "geo.txt")
-        paths[name].write_text(text)
-    args = (str(SIMULATOR_BIN), paths["nodes"], paths["links"], paths["trains"], directory)
+    f = route_files(trip)
+    args = (str(SIMULATOR_BIN), f["nodes"], f["links"], f["trains"], directory)
 
     try:
         positions = full_speed_positions(*args, max_steps=2 * deadline_s)
@@ -321,6 +277,7 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(f"NeTrainSim binary not found: {SIMULATOR_BIN} (set NETRAINSIM_BIN)")
     app.state.db = Database(DATABASE_PATH)
     app.state.actors = {CHECKPOINTS["forward"]: load_actor(CHECKPOINTS["forward"])}
+    app.state.routes = {trip: load_route(trip) for trip in TRIPS}
     app.state.sessions = {}  # id -> Session
     app.state.sessions_lock = threading.Lock()
     stop_reaper = threading.Event()
@@ -369,15 +326,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-ROUTE_FILES_DOC = {
-    "nodes_file": "NeTrainSim nodes file (-n)",
-    "links_file": "NeTrainSim links file (-l)",
-    "trains_file": "NeTrainSim trains file (-t)",
-    "geo_file": "Real longitude/latitude of the track: CSV with lon,lat columns (and "
-                "optionally node_id), rows in order along the line, or a GeoJSON LineString. "
-                "Its length must match the route within 50 m.",
-}
-
 
 def _session(request: Request, session_id: str | None = None) -> Session:
     """The session with this id. Without an id, the only running session, if there is one."""
@@ -419,11 +367,9 @@ def start_session(
     Other running sessions are left alone; pass the returned session_id to /predict."""
     if len(request.app.state.sessions) >= MAX_SESSIONS:
         raise HTTPException(429, f"{MAX_SESSIONS} sessions are already running (MAX_SESSIONS); stop one first")
-    files = session_route_files(trip)
-    texts = _read_session_route_files(files)
     # slow (pace trip + two simulators): done outside the registry lock, so other
     # sessions keep working while this one starts
-    s = create_session(*texts, trip, deadline_s, request.app.state.actors, label)
+    s = create_session(trip, deadline_s, request.app.state.actors, request.app.state.routes, label)
     with request.app.state.sessions_lock:
         full = len(request.app.state.sessions) >= MAX_SESSIONS
         if not full:
@@ -431,27 +377,15 @@ def start_session(
     if full:
         s.close()
         raise HTTPException(429, f"{MAX_SESSIONS} sessions are already running (MAX_SESSIONS); stop one first")
+    files = route_files(trip)
     request.app.state.db.add_session(
         id=s.id, trip=s.trip, checkpoint=str(s.checkpoint),
         deadline_s=s.normalizer.deadline_s, route_length_m=s.normalizer.route.length_m,
         nodes_file=str(files["nodes"]), links_file=str(files["links"]),
-        trains_file=str(files["trains"]), geo_file=str(files["geo"]),
+        trains_file=str(files["trains"]), geo_file=str(GEO_FILE),
     )
     return {**s.info(), "route": s.geo.geometry(s.normalizer.route),
             "rl_sim_state": s.rl_sim.state, "driver_sim_state": s.driver_sim.state}
-
-
-@app.post("/route")
-def preview_route(
-    nodes_file: UploadFile = File(..., description=ROUTE_FILES_DOC["nodes_file"]),
-    links_file: UploadFile = File(..., description=ROUTE_FILES_DOC["links_file"]),
-    trains_file: UploadFile = File(..., description=ROUTE_FILES_DOC["trains_file"]),
-    geo_file: UploadFile = File(..., description=ROUTE_FILES_DOC["geo_file"]),
-) -> dict:
-    """Check the four files and return the route to draw (line, stations, limits,
-    grades), without starting a session."""
-    route, geo = build_route(*[_read_upload(f) for f in (nodes_file, links_file, trains_file, geo_file)])
-    return geo.geometry(route)
 
 
 @app.get("/session/route")

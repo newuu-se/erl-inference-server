@@ -8,12 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
-.linux-venv
 .ruff_cache
 .idea
-
-# Environment variables
-.env
 
 # only the two policies the server uses are kept in git
 checkpoints/*
@@ -27,5 +23,3 @@ checkpoints/return/*
 # Server runtime data
 data/
 sessions/
-log.txt
-logs/

@@ -186,10 +186,6 @@ class Route:
         # normalization scales come from the whole links file, as in training
         self.max_speed_limit_mps = max(l.speed_limit_mps for l in self.links)
         self.max_abs_grade_perc = max(max(abs(l.grade_perc) for l in self.links), 1e-8)
-        xy = np.array([[self.nodes[n].x, self.nodes[n].y] for n in self.path_nodes])
-        self._seg_a = xy[:-1]
-        self._seg_d = xy[1:] - xy[:-1]
-        self._seg_len2 = np.maximum((self._seg_d**2).sum(axis=1), 1e-12)
         self._limits = np.array([l.speed_limit_mps for l in self.path_links])
         self._curv = np.array([l.curvature for l in self.path_links])
         terminal_idx = [
@@ -234,25 +230,6 @@ class Route:
     def link_index(self, distance_m: float) -> int:
         d = min(max(distance_m, 0.0), self.length_m)
         return min(max(bisect_right(self.cum, d) - 1, 0), len(self.path_links) - 1)
-
-    def project(self, x: float, y: float, near_m: float | None = None,
-                window_m: float = 2_000.0) -> tuple[float, float]:
-        """(distance along the path in m, lateral offset in m) of the point (x, y),
-        in the nodes file's coordinates. With near_m, only links within window_m of
-        that distance are searched first, so a track passing close to itself cannot
-        make the position jump."""
-        p = np.array([x, y])
-        t = np.clip(((p - self._seg_a) * self._seg_d).sum(axis=1) / self._seg_len2, 0.0, 1.0)
-        closest = self._seg_a + t[:, None] * self._seg_d
-        dist2 = ((closest - p) ** 2).sum(axis=1)
-        candidates = np.arange(len(dist2))
-        if near_m is not None:
-            mask = (self.cum[1:] >= near_m - window_m) & (self.cum[:-1] <= near_m + window_m)
-            if mask.any():
-                candidates = candidates[mask]
-        i = int(candidates[np.argmin(dist2[candidates])])
-        along = self.cum[i] + t[i] * (self.cum[i + 1] - self.cum[i])
-        return float(along), float(math.sqrt(dist2[i]))
 
     def speed_limit(self, distance_m: float) -> float:
         """The limit the simulator applies (Simulator::playTrainOneTimeStep): the

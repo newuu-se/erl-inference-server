@@ -5,7 +5,7 @@ along its route with /predict from its own thread, then checks GET /sessions.
 
 Uses only the standard library. Each fake train runs at its own constant fraction of
 the speed limit, so the sessions end up at different places with different energies.
---keep leaves the sessions running (to look at the dashboard), otherwise they are stopped.
+--keep leaves the sessions running, otherwise they are stopped.
 """
 
 from __future__ import annotations
